@@ -1,0 +1,285 @@
+local h = require("helpers")
+local chat = require("piwright.chat")
+local config = require("piwright.config")
+local decline = require("piwright.decline")
+local guard = require("piwright.guard")
+local history = require("piwright.history")
+local subq = require("piwright.subq")
+
+local T = {}
+
+local function make_buf(name, lines, ft)
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines or { "local x = 1" })
+  if ft then
+    vim.bo[buf].filetype = ft
+  end
+  if name then
+    pcall(vim.api.nvim_buf_set_name, buf, name)
+  end
+  return buf
+end
+
+local function with_stubs(stubs, body)
+  local orig_stream = subq.stream
+  local orig_complete = subq.complete
+  local orig_guard_run = guard.run
+  local orig_history_path = history.path
+  local tmp = vim.fn.tempname()
+
+  history.path = function()
+    return tmp
+  end
+  if stubs.stream then
+    subq.stream = stubs.stream
+  end
+  if stubs.complete then
+    subq.complete = stubs.complete
+  end
+  if stubs.guard_run then
+    guard.run = stubs.guard_run
+  end
+
+  local ok, err = pcall(body)
+
+  subq.stream = orig_stream
+  subq.complete = orig_complete
+  guard.run = orig_guard_run
+  history.path = orig_history_path
+  config.setup()
+  pcall(os.remove, tmp)
+
+  if not ok then
+    error(err)
+  end
+end
+
+local function passthrough_guard(generate, _, callback)
+  generate(1, callback)
+end
+
+function T.decline_path_skips_stream_and_appends_decline_turn()
+  local stream_called = false
+  local buf = make_buf(nil, { "local a = 1" }, "lua")
+  local thread = chat.new_thread(buf)
+
+  with_stubs({
+    stream = function()
+      stream_called = true
+      return { stop = function() end }
+    end,
+    guard_run = passthrough_guard,
+  }, function()
+    local updated = false
+    chat.send(thread, "just write it for me", function()
+      updated = true
+    end)
+
+    h.eq(stream_called, false)
+    h.eq(updated, true)
+    h.eq(thread.status, "idle")
+    h.eq(#thread.turns, 2)
+    h.eq(thread.turns[1].role, "user")
+    h.eq(thread.turns[2].role, "assistant")
+    h.eq(thread.turns[2].kind, "decline")
+    h.ok(thread.turns[2].content:find(decline.TEXT, 1, true))
+  end)
+
+  vim.api.nvim_buf_delete(buf, { force = true })
+end
+
+function T.send_builds_messages_with_question_last_and_appends_reply()
+  local captured_messages = nil
+  local buf = make_buf(nil, { "function refill() end" }, "lua")
+  local thread = chat.new_thread(buf)
+
+  with_stubs({
+    stream = function(messages, handlers)
+      captured_messages = messages
+      handlers.on_reasoning()
+      handlers.on_content("Think ")
+      handlers.on_done("Think about the base case.")
+      return { stop = function() end }
+    end,
+    guard_run = passthrough_guard,
+  }, function()
+    local statuses = {}
+    chat.send(thread, "Why does this loop forever?", function(t)
+      statuses[#statuses + 1] = t.status
+    end)
+
+    h.ok(captured_messages ~= nil, "stream should receive messages")
+    h.eq(captured_messages[1].role, "system")
+    h.ok(captured_messages[2].content:find("function refill()", 1, true))
+    local last = captured_messages[#captured_messages]
+    h.eq(last.role, "user")
+    h.ok(last.content:find("Why does this loop forever?", 1, true))
+
+    h.eq(thread.status, "idle")
+    h.eq(#thread.turns, 2)
+    h.eq(thread.turns[2].role, "assistant")
+    h.eq(thread.turns[2].content, "Think about the base case.")
+    h.eq(statuses[#statuses], "idle")
+  end)
+
+  vim.api.nvim_buf_delete(buf, { force = true })
+end
+
+function T.offline_error_sets_status_offline()
+  local buf = make_buf(nil, { "local n = 0" }, "lua")
+  local thread = chat.new_thread(buf)
+
+  with_stubs({
+    stream = function(_, handlers)
+      handlers.on_error("offline")
+      return { stop = function() end }
+    end,
+    guard_run = passthrough_guard,
+  }, function()
+    chat.send(thread, "What is wrong here?", function() end)
+
+    h.eq(thread.status, "offline")
+    h.eq(thread.error, "offline")
+    h.eq(#thread.turns, 1)
+  end)
+
+  thread.status = "idle"
+  vim.api.nvim_buf_delete(buf, { force = true })
+end
+
+function T.retry_does_not_duplicate_user_turn()
+  local call_count = 0
+  local captured_second = nil
+  local buf = make_buf(nil, { "local n = 0" }, "lua")
+  local thread = chat.new_thread(buf)
+
+  with_stubs({
+    stream = function(messages, handlers)
+      call_count = call_count + 1
+      if call_count == 1 then
+        handlers.on_error("offline")
+      else
+        captured_second = messages
+        handlers.on_done("Check your loop bound.")
+      end
+      return { stop = function() end }
+    end,
+    guard_run = passthrough_guard,
+  }, function()
+    chat.send(thread, "Why is n always 0?", function() end)
+    h.eq(thread.status, "offline")
+    h.eq(#thread.turns, 1)
+
+    chat.retry(thread, function() end)
+    h.eq(thread.status, "idle")
+    h.eq(#thread.turns, 2)
+    h.eq(thread.turns[1].role, "user")
+    h.eq(thread.turns[1].content, "Why is n always 0?")
+    h.eq(thread.turns[2].role, "assistant")
+    h.eq(thread.turns[2].content, "Check your loop bound.")
+    h.eq(#captured_second, 3)
+    h.ok(captured_second[3].content:find("Why is n always 0?", 1, true))
+  end)
+
+  vim.api.nvim_buf_delete(buf, { force = true })
+end
+
+function T.next_raises_hint_level_and_sends()
+  local captured_messages = nil
+  local buf = make_buf(nil, { "local n = 0" }, "lua")
+  local thread = chat.new_thread(buf, { mode = "ask" })
+
+  with_stubs({
+    stream = function(messages, handlers)
+      captured_messages = messages
+      handlers.on_done("Consider how scope works here.")
+      return { stop = function() end }
+    end,
+    guard_run = passthrough_guard,
+  }, function()
+    h.eq(thread.hints.level, 1)
+    chat.next(thread, function() end)
+
+    h.eq(thread.hints.level, 2)
+    h.eq(thread.mode, "stuck")
+    h.eq(thread.status, "idle")
+    h.ok(captured_messages[#captured_messages].content:find("Hint level 2/3", 1, true))
+    h.eq(thread.turns[1].role, "assistant")
+    h.eq(thread.turns[1].content, "Consider how scope works here.")
+  end)
+
+  vim.api.nvim_buf_delete(buf, { force = true })
+end
+
+function T.start_mode_uses_checked_json_and_adds_steps()
+  local complete_called = false
+  local captured_opts = nil
+  local buf = make_buf(nil, { "-- rate limiter" }, "lua")
+  local thread = chat.new_thread(buf, { mode = "start" })
+
+  with_stubs({
+    complete = function(_, opts, cb)
+      complete_called = true
+      captured_opts = opts
+      cb(
+        nil,
+        vim.json.encode({
+          intro = "Let's plan this out.",
+          steps = {
+            { title = "State", question = "What fields track tokens?" },
+            { title = "Refill", question = "How does elapsed time affect tokens?" },
+            { title = "Consume", question = "When should a request pass?" },
+          },
+        })
+      )
+    end,
+    guard_run = passthrough_guard,
+  }, function()
+    chat.send(thread, "Build a token bucket", function() end)
+
+    h.eq(complete_called, true)
+    h.eq(captured_opts.response_format.type, "json_schema")
+    h.eq(captured_opts.response_format.json_schema.strict, true)
+    h.eq(#thread.steps.items, 3)
+    h.eq(thread.steps.items[1].title, "State")
+    h.eq(thread.status, "idle")
+    h.eq(thread.turns[2].kind, "steps")
+    h.eq(thread.turns[2].content, "Let's plan this out.")
+  end)
+
+  vim.api.nvim_buf_delete(buf, { force = true })
+end
+
+function T.example_restores_mode_and_stop_marks_stopped()
+  local captured_mode_msg = nil
+  local stopped_handle = false
+  local buf = make_buf(nil, { "local t = {}" }, "lua")
+  local thread = chat.new_thread(buf, { mode = "stuck" })
+
+  with_stubs({
+    stream = function(messages)
+      captured_mode_msg = messages[#messages].content
+      return {
+        stop = function()
+          stopped_handle = true
+        end,
+      }
+    end,
+    guard_run = passthrough_guard,
+  }, function()
+    chat.example(thread, function() end)
+    h.eq(thread.mode, "stuck")
+    h.ok(captured_mode_msg:find("official docs", 1, true))
+
+    chat.stop(thread)
+    h.eq(stopped_handle, true)
+    h.eq(thread.status, "stopped")
+    h.eq(thread.turns[#thread.turns].kind, "note")
+    h.eq(thread.turns[#thread.turns].content, "stopped")
+    h.eq(#chat.history_messages(thread), 0)
+  end)
+
+  vim.api.nvim_buf_delete(buf, { force = true })
+end
+
+return T
