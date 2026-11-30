@@ -23,6 +23,10 @@ function M.get()
   end
 
   if current then
+    if current.review_count then
+      local unit = current.review_count == 1 and "note" or "notes"
+      return string.format("π review · %d %s", current.review_count, unit)
+    end
     if current.mode == "stuck" then
       return string.format("π hint %d/3", current.hints.level)
     end

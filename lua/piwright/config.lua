@@ -15,6 +15,7 @@ M.defaults = {
   guard = { enabled = true, threshold = 0.5, max_regenerations = 2 },
   review = { every_nth_save = 2, max_visible = 3 },
   keymaps = true,
+  check_on_startup = true,
   user_name = nil,
 }
 

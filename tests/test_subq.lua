@@ -361,6 +361,23 @@ function T.stream_callbacks_stop_and_errors()
       h.eq(early_err, "stream ended early")
 
       vim.system = function(_, opts, on_exit)
+        opts.stdout(nil, '{"error":{"message":"model not allowed","code":"model_not_allowed"}}')
+        opts.stdout(nil, nil)
+        on_exit({ code = 0 })
+        return { kill = function() end }
+      end
+      local http_err = nil
+      subq.stream({}, {
+        on_error = function(e)
+          http_err = e
+        end,
+      })
+      wait_done(function()
+        return http_err ~= nil
+      end)
+      h.eq(http_err, "model not allowed")
+
+      vim.system = function(_, opts, on_exit)
         opts.stdout(nil, nil)
         on_exit({ code = 28 })
         return { kill = function() end }

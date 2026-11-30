@@ -25,6 +25,7 @@ function T.is_code_request_false_cases()
     "why does this fill up so fast after a pause?",
     "what does gmatch do?",
     "can you explain the code on line 4?",
+    "explain this code for me",
     "",
   }
   for _, text in ipairs(cases) do

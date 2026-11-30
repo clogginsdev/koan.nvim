@@ -10,7 +10,6 @@ local PATTERNS = {
   "do it for me",
   "solve .*for me",
   "implement .*for me",
-  "code .*for me",
   "just do it",
   "^%s*just write%f[%A]",
   "can you just write%f[%A]",

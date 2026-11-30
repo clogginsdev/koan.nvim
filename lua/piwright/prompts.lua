@@ -35,15 +35,10 @@ function M.mode_instruction(mode, level)
 end
 
 function M.file_context(ctx)
-  local path = ctx.path or ""
-  local filetype = ctx.filetype or ""
-  local text = ctx.text or ctx.content or ""
-  local out = "File: " .. path .. "\n```" .. filetype .. "\n" .. text .. "\n```"
+  local out = "File: " .. (ctx.path or "") .. "\n```" .. (ctx.filetype or "") .. "\n" .. (ctx.text or "") .. "\n```"
   if ctx.selection then
-    local s = ctx.selection.start_line or ctx.selection.start or ctx.selection.s or 1
-    local e = ctx.selection.end_line or ctx.selection.finish or ctx.selection.stop or ctx.selection.e or s
-    local sel_text = ctx.selection.text or ""
-    out = out .. string.format("\nSelected lines %d-%d:\n```\n%s\n```", s, e, sel_text)
+    local sel = ctx.selection
+    out = out .. string.format("\nSelected lines %d-%d:\n```\n%s\n```", sel.start_line, sel.end_line, sel.text or "")
   end
   return out
 end

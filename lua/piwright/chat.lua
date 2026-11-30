@@ -310,6 +310,10 @@ function M.send(thread, question, on_update)
 end
 
 function M.retry(thread, on_update)
+  if thread.retry then
+    thread.retry()
+    return
+  end
   send_internal(thread, thread.last_question or "", on_update, true)
 end
 

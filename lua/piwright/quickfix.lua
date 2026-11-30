@@ -15,7 +15,8 @@ function M.items(bufnr, notes)
 end
 
 function M.set(title, items)
-  vim.fn.setqflist({}, " ", { title = title, items = items })
+  local action = vim.fn.getqflist({ title = 0 }).title == title and "r" or " "
+  vim.fn.setqflist({}, action, { title = title, items = items })
 end
 
 return M

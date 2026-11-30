@@ -492,7 +492,7 @@ function M.open()
   local width = math.max(20, math.floor(vim.o.columns * (config.options.sidebar.width or 0.33)))
 
   transcript_win = vim.api.nvim_open_win(tbuf, false, {
-    split = "right",
+    split = config.options.sidebar.position,
     win = -1,
     width = width,
   })

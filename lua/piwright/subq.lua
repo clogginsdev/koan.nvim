@@ -95,7 +95,9 @@ function M.curl_args(method, path, body_path, stream)
   end
   args[#args + 1] = "--connect-timeout"
   args[#args + 1] = timeout
-  if not stream then
+  if stream then
+    vim.list_extend(args, { "--speed-limit", "1", "--speed-time", timeout })
+  else
     args[#args + 1] = "--max-time"
     args[#args + 1] = timeout
   end
@@ -258,6 +260,7 @@ function M.stream(messages, handlers)
   local parser = sse.new()
   local saw_reasoning = false
   local full_text = ""
+  local raw = ""
   local stopped = false
   local finished = false
   local job = nil
@@ -266,6 +269,7 @@ function M.stream(messages, handlers)
     if stopped or finished then
       return
     end
+    raw = raw .. chunk
     local events = sse.feed(parser, chunk)
     for _, ev in ipairs(events) do
       if stopped or finished then
@@ -325,8 +329,11 @@ function M.stream(messages, handlers)
       end
       finished = true
       if handlers.on_error then
+        local ok, decoded = pcall(vim.json.decode, raw)
         if res.code ~= 0 then
           handlers.on_error("offline")
+        elseif ok and type(decoded) == "table" then
+          handlers.on_error(extract_error(decoded))
         else
           handlers.on_error("stream ended early")
         end

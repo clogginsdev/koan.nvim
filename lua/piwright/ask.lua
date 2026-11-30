@@ -164,6 +164,7 @@ end
 
 function M.open(to_sidebar)
   vim.cmd("normal! \27")
+  close_float(true)
 
   local code_win = vim.api.nvim_get_current_win()
   local code_buf = vim.api.nvim_get_current_buf()
@@ -191,8 +192,6 @@ function M.open(to_sidebar)
     sidebar.focus_input(string.format("Ask about L%d–%d…", s, e))
     return
   end
-
-  close_float(true)
 
   local buf = vim.api.nvim_create_buf(false, true)
   vim.bo[buf].buftype = "nofile"
