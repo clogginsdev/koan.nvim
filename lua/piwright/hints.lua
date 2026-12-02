@@ -30,7 +30,7 @@ function M.bar(n)
 end
 
 function M.header(state, n)
-  local text = M.label(n) .. " · " .. M.NAMES[n]
+  local text = M.label(n) .. "  " .. M.NAMES[n]
   if M.is_locked(state, n) then
     text = text .. " · locked"
   end

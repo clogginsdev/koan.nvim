@@ -7,6 +7,8 @@ local sidebar = require("piwright.sidebar")
 
 local M = {}
 
+M.NS = vim.api.nvim_create_namespace("piwright_review")
+
 local REVIEW_QUESTION =
   "Review this file. For each issue give the 1-based line number, a short title, and an explanation written as guiding questions or the concept involved. Never write or rewrite code, never show the fix. Also name one thing that is good. At most 5 notes."
 
@@ -76,17 +78,32 @@ function M.lines(result)
   return out
 end
 
+local function set_signs(bufnr, notes)
+  if not vim.api.nvim_buf_is_valid(bufnr) then
+    return
+  end
+  vim.api.nvim_buf_clear_namespace(bufnr, M.NS, 0, -1)
+  local line_count = vim.api.nvim_buf_line_count(bufnr)
+  for _, note in ipairs(notes or {}) do
+    local lnum = tonumber(note.line)
+    if lnum and lnum >= 1 and lnum <= line_count then
+      vim.api.nvim_buf_set_extmark(bufnr, M.NS, lnum - 1, 0, {
+        sign_text = "●",
+        sign_hl_group = "PiwrightWarnText",
+      })
+    end
+  end
+end
+
 function M.run(bufnr)
   bufnr = bufnr or vim.api.nvim_get_current_buf()
+  if vim.api.nvim_buf_is_valid(bufnr) then
+    vim.api.nvim_buf_clear_namespace(bufnr, M.NS, 0, -1)
+  end
   local thread = chat.new_thread(bufnr, { source = "sidebar", mode = "ask" })
   thread.retry = function()
     M.run(bufnr)
   end
-  thread.turns[#thread.turns + 1] = {
-    role = "user",
-    content = "Review",
-    time = os.time(),
-  }
   thread.last_question = "Review"
   thread._req_id = (thread._req_id or 0) + 1
   local req_id = thread._req_id
@@ -124,13 +141,15 @@ function M.run(bufnr)
       role = "assistant",
       kind = "review",
       content = table.concat(M.lines(result), "\n"),
+      review = result,
       time = os.time(),
     }
     thread.review_count = #notes
     thread.status = "idle"
     thread.error = nil
 
-    quickfix.set("piwright review", quickfix.items(bufnr, notes))
+    set_signs(bufnr, notes)
+    quickfix.set("Piwright review", quickfix.items(bufnr, notes))
     history.save(thread)
     sidebar.render(thread)
   end)

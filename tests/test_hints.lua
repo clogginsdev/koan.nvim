@@ -35,16 +35,16 @@ function T.labels_bars_and_headers()
   h.eq(hints.bar(3), "■■■")
 
   local s = hints.new()
-  h.eq(hints.header(s, 1), "Hint 1/3 · question")
-  h.eq(hints.header(s, 2), "Hint 2/3 · concept · locked")
-  h.eq(hints.header(s, 3), "Hint 3/3 · where to look · locked")
+  h.eq(hints.header(s, 1), "Hint 1/3  question")
+  h.eq(hints.header(s, 2), "Hint 2/3  concept · locked")
+  h.eq(hints.header(s, 3), "Hint 3/3  where to look · locked")
 
   hints.next(s)
-  h.eq(hints.header(s, 2), "Hint 2/3 · concept")
-  h.eq(hints.header(s, 3), "Hint 3/3 · where to look · locked")
+  h.eq(hints.header(s, 2), "Hint 2/3  concept")
+  h.eq(hints.header(s, 3), "Hint 3/3  where to look · locked")
 
   hints.next(s)
-  h.eq(hints.header(s, 3), "Hint 3/3 · where to look")
+  h.eq(hints.header(s, 3), "Hint 3/3  where to look")
 end
 
 return T

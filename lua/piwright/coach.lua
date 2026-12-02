@@ -272,7 +272,7 @@ function M.render(bufnr, opts)
   end
 
   local cursor_line = nil
-  if vim.api.nvim_get_current_buf() == bufnr then
+  if vim.api.nvim_get_current_buf() == bufnr and not require("piwright.coach_float").is_open(bufnr) then
     cursor_line = vim.api.nvim_win_get_cursor(0)[1]
   end
 
@@ -341,7 +341,7 @@ function M.render(bufnr, opts)
         title = item.status == "still_off" and "Still off after re-check." or item.short,
       }
     end
-    quickfix.set("piwright coach", quickfix.items(bufnr, notes))
+    quickfix.set("Piwright coach", quickfix.items(bufnr, notes))
   end
 end
 
@@ -432,6 +432,18 @@ function M.on_save(bufnr)
         if not chat.current then
           chat.current = chat.new_thread(bufnr, { source = "sidebar", mode = "ask" })
         end
+        local open_items = {}
+        for _, item in ipairs(s.items or {}) do
+          if item.status ~= "solved" then
+            open_items[#open_items + 1] = {
+              line = item_line(item),
+              short = item.status == "still_off" and "Still off after re-check." or item.short,
+            }
+          end
+        end
+        table.sort(open_items, function(a, b)
+          return a.line < b.line
+        end)
         chat.current.turns[#chat.current.turns + 1] = {
           role = "assistant",
           kind = "coach",
@@ -440,6 +452,7 @@ function M.on_save(bufnr)
             os.date("%H:%M"),
             open_count
           ),
+          items = open_items,
           time = os.time(),
         }
         sidebar.render(chat.current)
@@ -510,8 +523,29 @@ function M.dismiss(item)
   end
   remove_item(bufnr, item)
   M.render(bufnr)
+
+  if vim.api.nvim_buf_is_valid(bufnr) then
+    local max_row = math.max(0, vim.api.nvim_buf_line_count(bufnr) - 1)
+    local row = math.max(0, math.min(max_row, lnum - 1))
+    local dismiss_mark = vim.api.nvim_buf_set_extmark(bufnr, M.NS, row, 0, {
+      right_gravity = false,
+      virt_text = {
+        { "– Dismissed. Won't flag this again this session.", "PiwrightGhostStale" },
+      },
+      virt_text_pos = "eol",
+      sign_text = "·",
+      sign_hl_group = "PiwrightGhostStale",
+    })
+    vim.defer_fn(function()
+      if vim.api.nvim_buf_is_valid(bufnr) then
+        pcall(vim.api.nvim_buf_del_extmark, bufnr, M.NS, dismiss_mark)
+      end
+    end, 1500)
+  end
+
+  local remaining = count_open(M.buffers[bufnr])
   vim.notify(
-    string.format("π Dismissed L%d. Won't flag this again this session.", lnum),
+    string.format("π Dismissed L%d. Won't flag this again this session.   %d open", lnum, remaining),
     vim.log.levels.INFO
   )
 end
@@ -592,9 +626,9 @@ function M.solve(item)
       item.expected = res.expected or ""
       item.rechecked = os.time()
       item.line_text = current_line
+      require("piwright.coach_float").open(item)
       M.render(bufnr)
       vim.notify(string.format("π L%d re-checked: still off", lnum), vim.log.levels.INFO)
-      require("piwright.coach_float").open(item)
     end
   end)
 end
@@ -612,14 +646,25 @@ function M.hint(item)
   local thread = chat.new_thread(bufnr, {
     source = "sidebar",
     mode = "stuck",
+    scope_line = lnum,
     selection = { start_line = lnum, end_line = lnum, lines = { line_text } },
   })
+  thread.turns[#thread.turns + 1] = {
+    role = "assistant",
+    kind = "coach_scope",
+    content = string.format("L%d  %s", lnum, item.short or ""),
+    line = lnum,
+    short = item.short or "",
+    code = line_text,
+    time = os.time(),
+  }
   sidebar.open()
   sidebar.render(thread)
   chat.send(
     thread,
     string.format("Something seems off on line %d: %s", lnum, item.explanation or ""),
-    sidebar.render
+    sidebar.render,
+    { hidden = true }
   )
 end
 

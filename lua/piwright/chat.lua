@@ -116,6 +116,7 @@ function M.new_thread(bufnr, opts)
     file = file,
     filetype = filetype,
     selection = opts.selection,
+    scope_line = opts.scope_line,
     source = opts.source or "sidebar",
     mode = opts.mode or "ask",
     hints = hints.new(),
@@ -137,7 +138,7 @@ end
 function M.history_messages(thread)
   local list = {}
   for _, turn in ipairs(thread.turns or {}) do
-    if turn.kind ~= "error" and turn.kind ~= "note" then
+    if turn.kind ~= "error" and turn.kind ~= "note" and turn.kind ~= "coach_scope" then
       list[#list + 1] = { role = turn.role, content = turn.content }
     end
   end
@@ -210,12 +211,13 @@ function M.start_steps(thread, question, on_update)
   end)
 end
 
-local function send_internal(thread, question, on_update, skip_user_turn)
+local function send_internal(thread, question, on_update, skip_user_turn, hidden)
   question = question or ""
   if not skip_user_turn and question ~= "" then
     thread.turns[#thread.turns + 1] = {
       role = "user",
       content = question,
+      hidden = hidden or nil,
       time = os.time(),
     }
     thread.last_question = question
@@ -240,7 +242,9 @@ local function send_internal(thread, question, on_update, skip_user_turn)
     return
   end
 
-  local messages = build_messages(thread, thread.mode, question)
+  local req_mode = thread.mode
+  local req_level = thread.hints.level
+  local messages = build_messages(thread, req_mode, question)
   local subq = require("piwright.subq")
   local guard = require("piwright.guard")
 
@@ -295,18 +299,22 @@ local function send_internal(thread, question, on_update, skip_user_turn)
     thread.handle = nil
     thread.error = nil
     thread.status = "idle"
-    thread.turns[#thread.turns + 1] = {
+    local turn = {
       role = "assistant",
       content = text,
       time = os.time(),
     }
+    if req_mode == "stuck" then
+      turn.level = req_level
+    end
+    thread.turns[#thread.turns + 1] = turn
     history.save(thread)
     notify(on_update, thread)
   end)
 end
 
-function M.send(thread, question, on_update)
-  send_internal(thread, question, on_update, false)
+function M.send(thread, question, on_update, opts)
+  send_internal(thread, question, on_update, false, opts and opts.hidden)
 end
 
 function M.retry(thread, on_update)

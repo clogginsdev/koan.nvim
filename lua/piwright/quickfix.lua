@@ -7,7 +7,7 @@ function M.items(bufnr, notes)
       bufnr = bufnr,
       lnum = note.line,
       col = 1,
-      text = "piwright: " .. (note.title or ""),
+      text = note.title or "",
       type = "W",
     }
   end

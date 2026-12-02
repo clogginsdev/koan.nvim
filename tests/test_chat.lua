@@ -205,6 +205,7 @@ function T.next_raises_hint_level_and_sends()
     h.eq(thread.status, "idle")
     h.ok(captured_messages[#captured_messages].content:find("Hint level 2/3", 1, true))
     h.eq(thread.turns[1].role, "assistant")
+    h.eq(thread.turns[1].level, 2)
     h.eq(thread.turns[1].content, "Consider how scope works here.")
   end)
 

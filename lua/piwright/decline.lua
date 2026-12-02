@@ -41,10 +41,12 @@ function M.lines(level)
   local next_name = hints.NAMES[math.min(level + 1, #hints.NAMES)]
   return {
     M.TEXT,
+    "",
     "Here's what I can do instead:",
-    "<leader>pn  next hint: " .. next_name,
-    "<leader>pe  explain the idea with a docs example",
-    "<leader>pr  review what you have so far",
+    "  <leader>pn  next hint: " .. next_name,
+    "  <leader>pe  explain the idea with a docs example",
+    "  <leader>pr  review what you have so far",
+    "",
     string.format("You're on hint %d of 3 for this one.", level),
   }
 end

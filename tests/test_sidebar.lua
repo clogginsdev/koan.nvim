@@ -1,6 +1,8 @@
 local h = require("helpers")
 local chat = require("piwright.chat")
+local coach = require("piwright.coach")
 local config = require("piwright.config")
+local decline = require("piwright.decline")
 local sidebar = require("piwright.sidebar")
 
 local T = {}
@@ -14,9 +16,28 @@ local function has_line(lines, pattern)
   return false
 end
 
+local function line_index(lines, pattern)
+  for i, line in ipairs(lines) do
+    if line:find(pattern, 1, true) then
+      return i
+    end
+  end
+  return nil
+end
+
 local function has_hl(hls, group)
   for _, entry in ipairs(hls) do
-    if entry.hl_group == group then
+    if entry.hl_group == group or entry.line_hl_group == group then
+      return true
+    end
+  end
+  return false
+end
+
+local function line_has_hl(hls, line_idx, group)
+  local row = line_idx - 1
+  for _, entry in ipairs(hls) do
+    if entry.line == row and (entry.hl_group == group or entry.line_hl_group == group) then
       return true
     end
   end
@@ -25,16 +46,26 @@ end
 
 function T.build_lines_empty_state_without_and_with_user_name()
   config.setup({ user_name = nil })
-  local lines_default = sidebar.build_lines(nil, "app.lua")
-  h.eq(lines_default[1], "π piwright  coach")
-  h.eq(lines_default[2], "app.lua")
+  local lines_default, hls_default = sidebar.build_lines(nil, 56)
+  h.eq(lines_default[1], "tutor")
+  h.ok(line_has_hl(hls_default, 1, "PiwrightTutor"))
   h.ok(has_line(lines_default, "Hi. I'm here to coach."), "default greeting should omit name")
-  h.ok(has_line(lines_default, "1  Getting started"))
-  h.ok(has_line(lines_default, "2  I'm stuck"))
-  h.ok(has_line(lines_default, "3  Review"))
+  local need_idx = line_index(lines_default, "What do you need?")
+  h.ok(need_idx ~= nil)
+  h.eq(lines_default[need_idx + 1], "  1  Getting started  plan the first steps")
+  h.eq(lines_default[need_idx + 2], "  2  I'm stuck        hints, one level at a time")
+  h.eq(lines_default[need_idx + 3], "  3  Review           notes on what you wrote")
+  local desc_col = lines_default[need_idx + 1]:find("plan the first steps", 1, true)
+  h.eq(lines_default[need_idx + 2]:find("hints, one level at a time", 1, true), desc_col)
+  h.eq(lines_default[need_idx + 3]:find("notes on what you wrote", 1, true), desc_col)
+  for i = 1, 3 do
+    h.ok(line_has_hl(hls_default, need_idx + i, "PiwrightTutor"))
+    h.ok(line_has_hl(hls_default, need_idx + i, "PiwrightText"))
+    h.ok(line_has_hl(hls_default, need_idx + i, "PiwrightMuted"))
+  end
 
   config.setup({ user_name = "Chris" })
-  local lines_named = sidebar.build_lines(nil, "app.lua")
+  local lines_named = sidebar.build_lines(nil, 56)
   h.ok(has_line(lines_named, "Hi Chris. I'm here to coach."), "named greeting should include user_name")
   config.setup()
 end
@@ -55,55 +86,233 @@ function T.build_lines_renders_turns_with_role_headers_and_selection()
     { role = "assistant", content = "What happens when elapsed is large?", time = 0 },
   }
 
-  local lines, hls = sidebar.build_lines(thread, "rateLimiter.ts")
-  h.ok(has_line(lines, "rateLimiter.ts:34–36  selection"))
-  h.ok(has_line(lines, "▎ local a = 1"))
-  h.ok(has_line(lines, "▎ local b = 2"))
-  h.ok(has_line(lines, "you  "))
-  h.ok(has_line(lines, "Why does this overflow?"))
-  h.ok(has_line(lines, "tutor  "))
+  local lines, hls = sidebar.build_lines(thread, 56)
+  local you_idx = line_index(lines, "you")
+  local sel_idx = line_index(lines, "rateLimiter.ts:34–36")
+  local q_idx = line_index(lines, "Why does this overflow?")
+  local tutor_idx = line_index(lines, "tutor")
+
+  h.eq(lines[you_idx], "you")
+  h.ok(line_has_hl(hls, you_idx, "PiwrightMuted"))
+  h.eq(line_has_hl(hls, you_idx, "PiwrightUser"), false)
+  h.eq(sel_idx, you_idx + 1)
+  h.ok(lines[sel_idx]:find("selection", 1, true))
+  h.eq(vim.fn.strdisplaywidth(lines[sel_idx]), 56)
+  h.eq(lines[sel_idx + 1], "▎ 34  local a = 1")
+  h.eq(lines[sel_idx + 2], "▎ 35  local b = 2")
+  h.eq(q_idx, sel_idx + 3)
+  h.ok(line_has_hl(hls, q_idx, "PiwrightUser"))
+  h.eq(lines[tutor_idx], "tutor")
+  h.ok(line_has_hl(hls, tutor_idx, "PiwrightTutor"))
   h.ok(has_line(lines, "What happens when elapsed is large?"))
-  h.ok(has_hl(hls, "PiwrightUser"))
-  h.ok(has_hl(hls, "PiwrightTutor"))
-  h.ok(has_hl(hls, "PiwrightMuted"))
 
   vim.api.nvim_buf_delete(buf, { force = true })
 end
 
-function T.build_lines_stuck_mode_shows_locked_level_3_when_level_2()
+function T.build_lines_hint_thread_current_past_locked_and_scope()
   local buf = vim.api.nvim_create_buf(false, true)
   local thread = chat.new_thread(buf, { mode = "stuck" })
   thread.hints.level = 2
   thread.turns = {
     { role = "user", content = "Still stuck", time = 0 },
-    { role = "assistant", content = "Think about boundary values.", time = 0 },
+    { role = "assistant", content = "Check the elapsed value.", level = 1, time = 0 },
+    { role = "assistant", content = "Think about units.", level = 2, time = 0 },
   }
 
-  local lines, hls = sidebar.build_lines(thread, "main.lua")
-  h.ok(has_line(lines, "Hint 1/3 · question"))
-  h.ok(has_line(lines, "Hint 2/3 · concept"))
-  h.ok(has_line(lines, "Hint 3/3 · where to look · locked"))
-  h.ok(has_line(lines, "■■□"))
+  local lines, hls = sidebar.build_lines(thread, 56)
+  local h1 = line_index(lines, "Hint 1/3  question")
+  local h2 = line_index(lines, "Hint 2/3  ■■□")
+  local h3 = line_index(lines, "Hint 3/3  where to look · locked")
+
+  h.ok(h1 ~= nil and lines[h1 + 1] == "Check the elapsed value.")
+  h.ok(line_has_hl(hls, h1, "PiwrightMuted"))
+  h.ok(h2 ~= nil and lines[h2]:find("I'm stuck", 1, true))
+  h.eq(vim.fn.strdisplaywidth(lines[h2]), 56)
+  h.ok(line_has_hl(hls, h2, "PiwrightHint"))
+  h.eq(lines[h2 + 1], "concept")
+  h.eq(lines[h2 + 2], "Think about units.")
+  h.ok(h3 ~= nil)
+  h.ok(line_has_hl(hls, h3, "PiwrightMuted"))
   h.ok(has_line(lines, "<leader>pn next hint   <leader>pb back"))
-  h.ok(has_hl(hls, "PiwrightHint"))
+
+  thread.scope_line = 43
+  thread.hints.level = 1
+  thread.turns = {
+    {
+      role = "assistant",
+      kind = "coach_scope",
+      line = 43,
+      short = "Look again at this comparison.",
+      code = "if (this.tokens > count) {",
+      time = 0,
+    },
+    { role = "user", content = "Something seems off on line 43", hidden = true, time = 0 },
+    { role = "assistant", content = "Trace tokens = 1 and count = 1.", level = 1, time = 0 },
+  }
+  local slines = sidebar.build_lines(thread, 56)
+  h.ok(has_line(slines, "coach review"))
+  h.ok(has_line(slines, "L43 only"))
+  h.ok(has_line(slines, "◆ L43  Look again at this comparison."))
+  h.ok(has_line(slines, "▎ 43  if (this.tokens > count) {"))
+  h.eq(has_line(slines, "Something seems off on line 43"), false)
+  h.ok(has_line(slines, "scoped to L43"))
+  h.ok(has_line(slines, "<leader>ps mark solved   <leader>pd dismiss"))
+
+  thread.scope_line = nil
+  thread.hints.level = 2
+  thread.turns = {
+    { role = "user", content = "just write it for me", time = 0 },
+    { role = "assistant", kind = "decline", content = table.concat(decline.lines(2), "\n"), time = 0 },
+  }
+  local dlines, dhls = sidebar.build_lines(thread, 56)
+  h.eq(has_line(dlines, "locked"), false)
+  h.eq(has_line(dlines, "<leader>pb back"), false)
+  local last_decline = line_index(dlines, "You're on hint 2 of 3 for this one.")
+  h.ok(last_decline ~= nil)
+  h.ok(line_has_hl(dhls, last_decline, "PiwrightMuted"))
 
   vim.api.nvim_buf_delete(buf, { force = true })
 end
 
-function T.build_lines_thinking_shows_cursor_and_offline_shows_error()
+function T.build_lines_review_turn_and_coach_turn()
   local buf = vim.api.nvim_create_buf(false, true)
+  local rthread = chat.new_thread(buf, { mode = "ask" })
+  rthread.turns = {
+    {
+      role = "assistant",
+      kind = "review",
+      time = 0,
+      content = "",
+      review = {
+        intro = "Three things to look at.",
+        notes = {
+          { line = 37, title = "Tokens can grow past capacity", explanation = "What bounds tokens?" },
+        },
+        good = "refill() is small and easy to test.",
+      },
+    },
+  }
+
+  local rlines, rhls = sidebar.build_lines(rthread, 56)
+  h.ok(rlines[1]:find("tutor", 1, true) and rlines[1]:find("review · ", 1, true))
+  local nidx = line_index(rlines, "L37  Tokens can grow past capacity")
+  h.ok(nidx ~= nil and rlines[nidx]:find("<CR> jump", 1, true))
+  h.ok(line_has_hl(rhls, nidx, "PiwrightWarnText"))
+  h.eq(rlines[nidx + 1], "     What bounds tokens?")
+  local gidx = line_index(rlines, "Good  refill() is small and easy to test.")
+  h.ok(gidx ~= nil and line_has_hl(rhls, gidx, "PiwrightSolved"))
+  h.ok(has_line(rlines, "]q / [q next / prev   r re-review"))
+
+  config.setup({ review = { every_nth_save = 2, max_visible = 3 } })
+  local cthread = chat.new_thread(buf, { mode = "ask" })
+  cthread.turns = {
+    {
+      role = "assistant",
+      kind = "coach",
+      time = 0,
+      content = "",
+      items = {
+        { line = 50, short = "What will callers see here?" },
+        { line = 37, short = "Something seems off here." },
+        { line = 43, short = "Look again at this comparison." },
+      },
+    },
+  }
+
+  local clines, chls = sidebar.build_lines(cthread, 56)
+  h.ok(clines[1]:find("coach review", 1, true) and clines[1]:find("on save · ", 1, true))
+  h.ok(has_line(clines, "Three spots seem off."))
+  local i37 = line_index(clines, "◆ L37  Something seems off here.")
+  local i43 = line_index(clines, "◆ L43  Look again at this comparison.")
+  local i50 = line_index(clines, "◆ L50  What will callers see here?")
+  h.ok(i37 ~= nil and i43 == i37 + 1 and i50 == i43 + 1)
+  h.ok(clines[i37]:find("<CR> open", 1, true))
+  h.ok(line_has_hl(chls, i37, "PiwrightGhostSign"))
+  h.ok(has_line(clines, "]q / [q step through   <leader>pw why"))
+  h.ok(has_line(clines, "Scans run on every 2nd save, changed lines only. At most 3 comments show at once."))
+
+  cthread.turns[1].items = { { line = 10, short = "Check this." } }
+  local clines1 = sidebar.build_lines(cthread, 56)
+  h.ok(has_line(clines1, "One spot seems off."))
+
+  config.setup()
+  vim.api.nvim_buf_delete(buf, { force = true })
+end
+
+function T.build_lines_steps_thinking_and_offline()
+  local buf = vim.api.nvim_create_buf(false, true)
+  local sthread = chat.new_thread(buf, { mode = "start" })
+  sthread.steps.items = {
+    { title = "Describe the options", question = "What fields are needed?" },
+    { title = "Track state", question = "What changes on each call?" },
+  }
+  sthread.steps.current = 1
+  sthread.turns = {
+    { role = "assistant", kind = "steps", content = "Here are the first steps.", time = 0 },
+  }
+  local slines, shls = sidebar.build_lines(sthread, 60)
+  h.ok(slines[1]:find("tutor", 1, true) and slines[1]:find("getting started", 1, true))
+  local s1 = line_index(slines, "1  Describe the options")
+  h.ok(s1 ~= nil and slines[s1]:find("now", 1, true))
+  h.eq(line_has_hl(shls, s1, "PiwrightHint"), false)
+  h.eq(slines[s1 + 1], "     What fields are needed?")
+  h.eq(slines[s1 + 2], "")
+  h.ok(has_line(slines, "<leader>pn next step when ready"))
+  local footer_idx = line_index(slines, "<leader>pn next step when ready")
+  h.ok(slines[footer_idx]:find("2 steps shown, more later", 1, true))
+
   local thread = chat.new_thread(buf)
   thread.status = "thinking"
-
-  local lines, hls = sidebar.build_lines(thread, "main.lua")
+  local lines, hls = sidebar.build_lines(thread, 56)
+  h.eq(lines[#lines - 1], "tutor")
   h.eq(lines[#lines], "▍")
   h.ok(has_hl(hls, "PiwrightTutor"))
 
   thread.status = "offline"
-  local off_lines, off_hls = sidebar.build_lines(thread, "main.lua")
-  h.ok(has_line(off_lines, "✕ Can't reach SubQ Savant"))
-  h.ok(has_hl(off_hls, "PiwrightError"))
+  local off_lines, off_hls = sidebar.build_lines(thread, 56)
+  local card_top = line_index(off_lines, "✕ Can't reach SubQ Savant")
+  h.ok(card_top ~= nil)
+  h.ok(line_has_hl(off_hls, card_top, "PiwrightError"))
+  h.ok(line_has_hl(off_hls, card_top, "PiwrightErrorCard"))
+  h.ok(line_has_hl(off_hls, card_top + 4, "PiwrightErrorCard"))
 
+  vim.api.nvim_buf_delete(buf, { force = true })
+end
+
+function T.sidebar_chrome_winbar_and_code_win_restore()
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_name(buf, "/tmp/100%rate.ts")
+  vim.api.nvim_set_current_buf(buf)
+  local code_win = vim.api.nvim_get_current_win()
+  vim.wo[code_win].fillchars = "fold: "
+  vim.wo[code_win].winhighlight = "Normal:Normal"
+
+  local cstate = coach.state(buf)
+  coach.add_issues(cstate, "/tmp/100%rate.ts", {
+    { line = 1, short = "Check.", explanation = "Why?", docs_source = "", docs_quote = "", docs_url = "" },
+  }, { "const x = 1" })
+
+  sidebar.open()
+  h.ok(vim.wo[code_win].fillchars:find("vert: ", 1, true))
+  h.ok(vim.wo[code_win].winhighlight:find("WinSeparator:PiwrightSeparator", 1, true))
+
+  local winbar = nil
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    if win ~= code_win and vim.wo[win].winbar ~= "" then
+      winbar = vim.wo[win].winbar
+      h.eq(vim.wo[win].breakindent, true)
+    end
+  end
+  h.ok(winbar ~= nil)
+  h.ok(winbar:find("piwright", 1, true))
+  h.ok(winbar:find("1 open", 1, true))
+  h.ok(winbar:find("100%%rate.ts", 1, true))
+
+  sidebar.close()
+  h.eq(vim.wo[code_win].fillchars, "fold: ")
+  h.eq(vim.wo[code_win].winhighlight, "Normal:Normal")
+
+  coach.buffers[buf] = nil
   vim.api.nvim_buf_delete(buf, { force = true })
 end
 

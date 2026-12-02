@@ -50,14 +50,14 @@ function T.quickfix_items_from_review_notes()
     bufnr = 9,
     lnum = 37,
     col = 1,
-    text = "piwright: Tokens can grow past capacity",
+    text = "Tokens can grow past capacity",
     type = "W",
   })
   h.eq(items[2], {
     bufnr = 9,
     lnum = 52,
     col = 1,
-    text = "piwright: Negative elapsed time",
+    text = "Negative elapsed time",
     type = "W",
   })
 end
@@ -94,11 +94,22 @@ function T.run_populates_thread_quickfix_and_retry()
     h.eq(thread.status, "idle")
     h.eq(thread.review_count, 1)
     h.eq(type(thread.retry), "function")
+    h.eq(#thread.turns, 1)
+    h.eq(thread.turns[1].role, "assistant")
+    h.eq(thread.turns[1].kind, "review")
+    h.eq(thread.turns[1].review.intro, "Quick look.")
+
+    local marks = vim.api.nvim_buf_get_extmarks(buf, review.NS, 0, -1, { details = true })
+    h.eq(#marks, 1)
+    h.eq(marks[1][2], 0)
+    h.eq(vim.trim(marks[1][4].sign_text or ""), "●")
+    h.eq(marks[1][4].sign_hl_group, "PiwrightWarnText")
 
     local qf = vim.fn.getqflist({ title = 1, items = 1 })
-    h.eq(qf.title, "piwright review")
+    h.eq(qf.title, "Piwright review")
     h.eq(#qf.items, 1)
     h.eq(qf.items[1].lnum, 1)
+    h.eq(qf.items[1].text, "Unused assumption")
 
     chat.retry(thread, sidebar.render)
     h.eq(calls, 2)

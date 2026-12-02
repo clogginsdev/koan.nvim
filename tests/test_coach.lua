@@ -190,42 +190,98 @@ function T.render_caps_virt_text_at_3_and_quickfix_has_all_5()
   h.eq(with_virt, 3)
 
   local qf = vim.fn.getqflist({ title = 1, items = 1 })
-  h.eq(qf.title, "piwright coach")
+  h.eq(qf.title, "Piwright coach")
   h.eq(#qf.items, 5)
 
   reset_state(buf)
   vim.api.nvim_buf_delete(buf, { force = true })
 end
 
+local function line_has_hl(hls, line_idx, group)
+  local row = line_idx - 1
+  for _, entry in ipairs(hls) do
+    if entry.line == row and (entry.hl_group == group or entry.line_hl_group == group) then
+      return true
+    end
+  end
+  return false
+end
+
 function T.coach_float_lines_open_and_still_off()
-  config.setup()
-  local open_lines = coach_float.lines({
+  config.setup({ border = "none" })
+  local open_lines, open_hls = coach_float.lines({
     line = 43,
+    line_text = "    if (this.tokens > count) {",
     status = "open",
     explanation = "What happens when the limit is zero?",
     docs_source = "MDN · Greater than (>)",
     docs_quote = "The greater than operator returns true if the left operand is greater.",
     docs_url = "https://developer.mozilla.org/en-US/docs/Web/JavaScript",
-  })
+  }, 58)
 
-  h.eq(open_lines[1], "L43 · SubQ Savant")
+  h.eq(vim.fn.strdisplaywidth(open_lines[1]), 58)
+  h.ok(open_lines[1]:find("Something seems off", 1, true))
+  h.ok(open_lines[1]:find("L43 · SubQ Savant", 1, true))
+  h.ok(line_has_hl(open_hls, 1, "PiwrightFloatTitle"))
+  h.eq(open_lines[2], "")
+  h.eq(open_lines[3], "L43  if (this.tokens > count) {")
+  h.ok(line_has_hl(open_hls, 3, "PiwrightWarnText"))
+  h.ok(line_has_hl(open_hls, 3, "PiwrightUser"))
   h.eq(open_lines[#open_lines], "n hint   s mark solved   d dismiss   q close")
+  h.ok(line_has_hl(open_hls, #open_lines, "PiwrightText"))
+  h.ok(line_has_hl(open_hls, #open_lines, "PiwrightMuted"))
   local joined = table.concat(open_lines, "\n")
-  h.ok(joined:find("MDN · Greater than (>)", 1, true))
-  h.ok(joined:find("▎ ", 1, true))
+  h.ok(joined:find("from docs  MDN · Greater than (>)", 1, true))
+  h.ok(joined:find("▎ https://developer.mozilla.org/en-US/docs/Web/JavaScript", 1, true))
+  local docs_idx = nil
+  local url_idx = nil
+  for i, l in ipairs(open_lines) do
+    if l:find("from docs", 1, true) then
+      docs_idx = i
+    elseif l:find("▎ https://", 1, true) then
+      url_idx = i
+    end
+  end
+  h.ok(docs_idx ~= nil and line_has_hl(open_hls, docs_idx, "PiwrightDocsTag"))
+  h.ok(url_idx ~= nil and line_has_hl(open_hls, url_idx, "PiwrightDocs"))
+  h.ok(url_idx ~= nil and line_has_hl(open_hls, url_idx, "PiwrightMuted"))
 
-  local still_lines = coach_float.lines({
+  local still_lines, still_hls = coach_float.lines({
     line = 43,
+    line_text = "    if (count < this.tokens) {",
     status = "still_off",
     rechecked = 0,
     still_off = "The boundary case is still excluded.",
     expected = "Zero should be handled without underflow.",
-  })
-  local joined_still = table.concat(still_lines, "\n")
-  h.ok(still_lines[1]:find("^L43 · re%-checked %d%d:%d%d$"))
-  h.ok(joined_still:find("What still looks off", 1, true))
-  h.ok(joined_still:find("What I expected", 1, true))
+  }, 58)
+  h.eq(vim.fn.strdisplaywidth(still_lines[1]), 58)
+  h.ok(still_lines[1]:find("Still off", 1, true))
+  h.ok(still_lines[1]:find("L43 · re%-checked %d%d:%d%d"))
+  h.eq(still_lines[3], "L43  if (count < this.tokens) {")
+  local off_idx = nil
+  local exp_idx = nil
+  for i, l in ipairs(still_lines) do
+    if l == "What still looks off" then
+      off_idx = i
+    elseif l == "What I expected" then
+      exp_idx = i
+    end
+  end
+  h.ok(off_idx ~= nil and line_has_hl(still_hls, off_idx, "PiwrightWarnText"))
+  h.eq(line_has_hl(still_hls, off_idx, "PiwrightWarn"), false)
+  h.ok(exp_idx ~= nil and line_has_hl(still_hls, exp_idx, "PiwrightText"))
   h.eq(still_lines[#still_lines], "n hint   s mark solved   d dismiss   q close")
+
+  config.setup({ border = "rounded" })
+  local bordered = coach_float.lines({
+    line = 43,
+    line_text = "if (this.tokens > count) {",
+    status = "open",
+    explanation = "Check equality.",
+  }, 58)
+  h.eq(bordered[1], "L43  if (this.tokens > count) {")
+  h.eq(bordered[#bordered], "Check equality.")
+  config.setup()
 end
 
 function T.dismiss_and_coach_float_open_close()
@@ -259,15 +315,52 @@ function T.dismiss_and_coach_float_open_close()
     local item = coach.item_at_cursor()
     h.ok(item ~= nil, "expected item at cursor line 1")
 
+    local code_win = vim.api.nvim_get_current_win()
     local win = coach_float.open(item)
     h.ok(win and vim.api.nvim_win_is_valid(win), "coach float window should open")
+    h.eq(coach_float.is_open(), true)
+    h.eq(coach_float.is_open(buf), true)
+    local wcfg = vim.api.nvim_win_get_config(win)
+    h.eq(wcfg.relative, "win")
+    h.ok(wcfg.row >= 1, "coach float should open below flagged line 1")
+
+    vim.api.nvim_set_current_win(code_win)
+    coach.render(buf, { skip_quickfix = true })
+    local open_marks = vim.api.nvim_buf_get_extmarks(buf, coach.NS, 0, -1, { details = true })
+    local open_virt = ""
+    for _, chunk in ipairs((open_marks[1][4] and open_marks[1][4].virt_text) or {}) do
+      open_virt = open_virt .. chunk[1]
+    end
+    h.eq(open_virt:find("<leader>pw why", 1, true), nil, "why hint must stay hidden while float is open")
+
     coach_float.close()
+    h.eq(coach_float.is_open(), false)
+    h.eq(coach_float.is_open(buf), false)
     h.eq(vim.api.nvim_win_is_valid(win), false)
+    local closed_marks = vim.api.nvim_buf_get_extmarks(buf, coach.NS, 0, -1, { details = true })
+    local closed_virt = ""
+    for _, chunk in ipairs((closed_marks[1][4] and closed_marks[1][4].virt_text) or {}) do
+      closed_virt = closed_virt .. chunk[1]
+    end
+    h.ok(closed_virt:find("<leader>pw why", 1, true), "why hint should return once float closes")
 
     coach.dismiss(item)
     h.eq(#state.items, 0)
+    h.eq(coach.summary(buf), nil)
     h.eq(coach.item_at_cursor(), nil)
-    h.ok(notes[#notes]:find("Dismissed L1", 1, true))
+    h.eq(notes[#notes], "π Dismissed L1. Won't flag this again this session.   0 open")
+
+    local dmarks = vim.api.nvim_buf_get_extmarks(buf, coach.NS, 0, -1, { details = true })
+    h.eq(#dmarks, 1, "dismissed line should briefly show confirmation extmark")
+    h.eq(vim.trim(dmarks[1][4].sign_text or ""), "·")
+    h.eq(dmarks[1][4].sign_hl_group, "PiwrightGhostStale")
+    h.eq(dmarks[1][4].virt_text[1][1], "– Dismissed. Won't flag this again this session.")
+    h.eq(dmarks[1][4].virt_text[1][2], "PiwrightGhostStale")
+
+    vim.wait(1700, function()
+      return #vim.api.nvim_buf_get_extmarks(buf, coach.NS, 0, -1, {}) == 0
+    end)
+    h.eq(#vim.api.nvim_buf_get_extmarks(buf, coach.NS, 0, -1, {}), 0, "dismiss confirmation should clear after 1.5s")
 
     local readded = coach.add_issues(state, "/tmp/dismiss.lua", {
       {
@@ -285,6 +378,118 @@ function T.dismiss_and_coach_float_open_close()
   vim.notify = orig_notify
   coach_float.close()
   reset_state(buf)
+  vim.api.nvim_buf_delete(buf, { force = true })
+  if not ok then
+    error(err)
+  end
+end
+
+function T.coach_hint_sets_scope_and_hidden_prompt()
+  local chat = require("piwright.chat")
+  local history = require("piwright.history")
+  local sidebar = require("piwright.sidebar")
+  local subq = require("piwright.subq")
+
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "local a = 1", "if tokens > count then" })
+  local orig_stream = subq.stream
+  local orig_history_path = history.path
+  local tmp_history = vim.fn.tempname()
+  history.path = function()
+    return tmp_history
+  end
+  config.setup({ guard = { enabled = false } })
+
+  local sent_messages = nil
+  subq.stream = function(messages, handlers)
+    sent_messages = messages
+    handlers.on_done("Trace tokens = 1 and count = 1.")
+    return { stop = function() end }
+  end
+
+  local ok, err = pcall(function()
+    coach.hint({
+      bufnr = buf,
+      line = 2,
+      short = "Look again at this comparison.",
+      explanation = "Boundary check when equal.",
+    })
+    local thread = chat.current
+    h.eq(thread.scope_line, 2)
+    h.eq(thread.turns[1].kind, "coach_scope")
+    h.eq(thread.turns[1].role, "assistant")
+    h.eq(thread.turns[2].role, "user")
+    h.eq(thread.turns[2].hidden, true)
+    h.eq(thread.turns[3].role, "assistant")
+    h.eq(thread.turns[3].level, 1)
+
+    local hist = chat.history_messages(thread)
+    h.eq(#hist, 2)
+    h.eq(hist[1].role, "user")
+    h.eq(hist[2].role, "assistant")
+    h.ok(sent_messages[#sent_messages].content:find("Something seems off on line 2", 1, true))
+  end)
+
+  subq.stream = orig_stream
+  history.path = orig_history_path
+  pcall(os.remove, tmp_history)
+  sidebar.close()
+  chat.current = nil
+  config.setup()
+  vim.api.nvim_buf_delete(buf, { force = true })
+  if not ok then
+    error(err)
+  end
+end
+
+function T.solve_still_off_opens_float_before_rendering_why_hint()
+  local subq = require("piwright.subq")
+  local buf = vim.api.nvim_create_buf(false, true)
+  reset_state(buf)
+  local orig_complete = subq.complete
+  local orig_notify = vim.notify
+  vim.notify = function() end
+  config.setup({ guard = { enabled = false } })
+  subq.complete = function(_, _, cb)
+    cb(nil, vim.json.encode({ solved = false, still_off = "still swapped", expected = "allow equality" }))
+  end
+
+  local ok, err = pcall(function()
+    vim.api.nvim_set_current_buf(buf)
+    local lines = { "if (count < this.tokens) {", "  return true;", "}" }
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+    vim.api.nvim_win_set_cursor(0, { 1, 0 })
+
+    local state = coach.state(buf)
+    coach.add_issues(state, "/tmp/solve.ts", {
+      {
+        line = 1,
+        short = "Look again at this comparison.",
+        explanation = "Boundary case.",
+        docs_source = "",
+        docs_quote = "",
+        docs_url = "",
+      },
+    }, lines)
+    coach.render(buf)
+
+    coach.solve(state.items[1])
+    local marks = vim.api.nvim_buf_get_extmarks(buf, coach.NS, 0, -1, { details = true })
+    h.eq(#marks, 1)
+    local virt = marks[1][4].virt_text or {}
+    local joined = ""
+    for _, chunk in ipairs(virt) do
+      joined = joined .. chunk[1]
+    end
+    h.ok(joined:find("Still off after re-check.", 1, true))
+    h.eq(joined:find("<leader>pw why", 1, true), nil, "why hint must not appear while float has focus")
+  end)
+
+  subq.complete = orig_complete
+  vim.notify = orig_notify
+  coach_float.close()
+  reset_state(buf)
+  config.setup()
   vim.api.nvim_buf_delete(buf, { force = true })
   if not ok then
     error(err)

@@ -10,13 +10,15 @@ local GROUPS = {
   PiwrightText = { fg = "#C9CCD1" },
   PiwrightHint = { fg = "#B7A4F5" },
   PiwrightDocs = { fg = "#B9D9D5", bg = "#182120" },
-  PiwrightDocsTag = { fg = "#7FC8C2" },
+  PiwrightDocsTag = { fg = "#7FC8C2", bg = "#182120" },
   PiwrightWarn = { fg = "#E5A54B", bg = "#24201C" },
+  PiwrightWarnText = { fg = "#E5A54B" },
   PiwrightGhost = { fg = "#7C818A", italic = true },
   PiwrightGhostSign = { fg = "#A88450" },
   PiwrightGhostStale = { fg = "#5C6068", italic = true },
   PiwrightSolved = { fg = "#4CC38A" },
   PiwrightError = { fg = "#EF6B6B", bg = "#241C1F" },
+  PiwrightErrorCard = { bg = "#241C1F" },
   PiwrightMuted = { fg = "#9398A1" },
 }
 

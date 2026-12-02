@@ -1,30 +1,248 @@
 local chat = require("piwright.chat")
 local config = require("piwright.config")
+local hints = require("piwright.hints")
 local history = require("piwright.history")
+local layout = require("piwright.layout")
 local sidebar = require("piwright.sidebar")
 
 local M = {}
 
 local SEL_NS = vim.api.nvim_create_namespace("piwright_ask_selection")
 local FLOAT_NS = vim.api.nvim_create_namespace("piwright_ask_float")
+local PLACEHOLDER_NS = vim.api.nvim_create_namespace("piwright_ask_placeholder")
 local AUGROUP = vim.api.nvim_create_augroup("PiwrightAsk", { clear = true })
+
+local MAX_HEIGHT = 14
+
+local INPUT_FOOTER = {
+  { "<CR>", "PiwrightText" },
+  { " ask · ", "PiwrightMuted" },
+  { "<Esc>", "PiwrightText" },
+  { " cancel · ", "PiwrightMuted" },
+  { "<C-o>", "PiwrightText" },
+  { " move to sidebar", "PiwrightMuted" },
+}
+
+local ANSWER_FOOTER = {
+  { "n", "PiwrightText" },
+  { " next hint · ", "PiwrightMuted" },
+  { "<C-o>", "PiwrightText" },
+  { " move to sidebar · ", "PiwrightMuted" },
+  { "q", "PiwrightText" },
+  { " close", "PiwrightMuted" },
+}
 
 local state = nil
 
-function M.place(win, s, e, height)
-  local info = vim.fn.getwininfo(win)[1] or {}
-  local topline = info.topline or 1
-  local col = info.textoff or 0
-  local win_height = info.height or vim.api.nvim_win_get_height(win)
-  local border_h = config.options.border ~= "none" and 2 or 0
+M.place = layout.place
 
-  local below_row = e - topline + 1
-  if below_row >= 0 and (below_row + height + border_h) <= win_height then
-    return { row = below_row, col = col }
+local function parts_text(parts)
+  local out = {}
+  for i, part in ipairs(parts) do
+    out[i] = part[1]
+  end
+  return table.concat(out)
+end
+
+local function make_parts_row(parts)
+  local text = ""
+  local hls = {}
+  for _, part in ipairs(parts) do
+    local start_col = #text
+    text = text .. part[1]
+    if part[2] then
+      hls[#hls + 1] = { hl_group = part[2], col_start = start_col, col_end = #text }
+    end
+  end
+  return { text = text, hls = hls }
+end
+
+local function make_line_row(text, group)
+  local hls = {}
+  if group then
+    hls[1] = { hl_group = group, col_start = 0, col_end = #text }
+  end
+  return { text = text, hls = hls }
+end
+
+local function has_visible_turns(thread)
+  for _, turn in ipairs((thread and thread.turns) or {}) do
+    if not turn.hidden then
+      return true
+    end
+  end
+  return false
+end
+
+local function is_input_state(thread)
+  return not has_visible_turns(thread)
+    and (not thread or thread.status == nil or thread.status == "idle")
+end
+
+local function title_text(sel)
+  return string.format("Ask about L%d–%d", sel.start_line, sel.end_line)
+end
+
+function M.active()
+  if not state or not state.win or not vim.api.nvim_win_is_valid(state.win) then
+    return nil
+  end
+  local sel = state.thread and state.thread.selection
+  if not sel then
+    return nil
+  end
+  local status = state.thread.status
+  return {
+    start_line = sel.start_line,
+    end_line = sel.end_line,
+    busy = status == "thinking" or status == "streaming",
+  }
+end
+
+function M.build_lines(thread, width)
+  width = type(width) == "number" and width or 60
+  local sel = (thread and thread.selection) or { start_line = 1, end_line = 1 }
+  local borderless = config.options.border == "none"
+  local title = title_text(sel)
+  local input_only = is_input_state(thread)
+
+  local top = {}
+  if borderless then
+    local subtitle = input_only and "piwright" or "only these lines"
+    local trow = layout.title_row(title, subtitle, width)
+    top[1] = {
+      text = trow,
+      hls = { { hl_group = "PiwrightFloatTitle", col_start = 0, col_end = -1 } },
+    }
+    top[2] = { text = "", hls = {} }
   end
 
-  local above_row = math.max(0, s - topline - height - 1)
-  return { row = above_row, col = col }
+  local body = {}
+  local bottom = {}
+  local last_user_row = nil
+
+  if input_only then
+    bottom[#bottom + 1] = {
+      text = "› ",
+      is_input = true,
+      hls = { { hl_group = "PiwrightMuted", col_start = 0, col_end = #"›" } },
+    }
+    if borderless then
+      bottom[#bottom + 1] = { text = "", hls = {} }
+      bottom[#bottom + 1] = make_parts_row(INPUT_FOOTER)
+    end
+  else
+    local turns = (thread and thread.turns) or {}
+    for _, turn in ipairs(turns) do
+      if not turn.hidden then
+        if turn.role == "user" then
+          local wrapped = layout.wrap(turn.content or "", math.max(10, width - 5))
+          if #wrapped == 0 then
+            wrapped = { "" }
+          end
+          for idx, qline in ipairs(wrapped) do
+            if idx == 1 then
+              body[#body + 1] = make_parts_row({
+                { "you", "PiwrightMuted" },
+                { "  " .. qline, "PiwrightText" },
+              })
+              last_user_row = #body
+            else
+              body[#body + 1] = make_line_row("     " .. qline, "PiwrightText")
+            end
+          end
+          body[#body + 1] = { text = "", hls = {} }
+        else
+          local group = turn.kind == "error" and "PiwrightError"
+            or (turn.kind == "note" and "PiwrightMuted" or "PiwrightText")
+          for _, tline in ipairs(layout.wrap(turn.content or "", width)) do
+            body[#body + 1] = make_line_row(tline, group)
+          end
+          body[#body + 1] = { text = "", hls = {} }
+        end
+      end
+    end
+
+    if thread then
+      if thread.status == "thinking" or thread.status == "streaming" then
+        body[#body + 1] = make_line_row("▍", "PiwrightTutor")
+        body[#body + 1] = { text = "", hls = {} }
+      elseif thread.status == "offline" then
+        local msg = "✕ Can't reach " .. (config.options.model_name or "SubQ Savant")
+        body[#body + 1] = make_line_row(msg, "PiwrightError")
+        body[#body + 1] = { text = "", hls = {} }
+      elseif thread.status == "error" then
+        body[#body + 1] = make_line_row("✕ " .. (thread.error or "Request failed"), "PiwrightError")
+        body[#body + 1] = { text = "", hls = {} }
+      elseif thread.status == "stopped" then
+        local last = turns[#turns]
+        if not (last and last.kind == "note" and last.content == "stopped") then
+          body[#body + 1] = make_line_row("stopped", "PiwrightMuted")
+          body[#body + 1] = { text = "", hls = {} }
+        end
+      end
+    end
+
+    local level = (thread and thread.hints and thread.hints.level) or 1
+    bottom[#bottom + 1] = make_parts_row({
+      { hints.label(level), "PiwrightHint" },
+      { "  " .. (hints.NAMES[level] or ""), "PiwrightMuted" },
+    })
+    bottom[#bottom + 1] = {
+      text = "› ",
+      is_input = true,
+      hls = { { hl_group = "PiwrightMuted", col_start = 0, col_end = #"›" } },
+    }
+    if borderless then
+      bottom[#bottom + 1] = { text = "", hls = {} }
+      bottom[#bottom + 1] = make_parts_row(ANSWER_FOOTER)
+    end
+  end
+
+  local max_body = math.max(0, MAX_HEIGHT - #top - #bottom)
+  local body_start = 1
+  if #body > max_body then
+    body_start = #body - max_body + 1
+    if last_user_row and body_start < last_user_row then
+      body_start = last_user_row
+    end
+    if #top > 0 and body[body_start] and body[body_start].text == "" then
+      body_start = body_start + 1
+    end
+  end
+
+  local lines = {}
+  local highlights = {}
+  local input_row = 1
+
+  local function append_row(entry)
+    local row = #lines
+    lines[row + 1] = entry.text
+    if entry.is_input then
+      input_row = row + 1
+    end
+    for _, hl in ipairs(entry.hls or {}) do
+      highlights[#highlights + 1] = {
+        line = row,
+        hl_group = hl.hl_group,
+        line_hl_group = hl.line_hl_group,
+        col_start = hl.col_start,
+        col_end = hl.col_end,
+      }
+    end
+  end
+
+  for _, entry in ipairs(top) do
+    append_row(entry)
+  end
+  for i = body_start, #body do
+    append_row(body[i])
+  end
+  for _, entry in ipairs(bottom) do
+    append_row(entry)
+  end
+
+  return lines, highlights, input_row
 end
 
 local function clear_selection(buf)
@@ -52,6 +270,7 @@ local function close_float(save_history)
   local current = state
   state = nil
 
+  vim.api.nvim_clear_autocmds({ group = AUGROUP })
   clear_selection(current.code_buf)
   if save_history and current.thread and #(current.thread.turns or {}) > 0 then
     history.save(current.thread)
@@ -66,8 +285,72 @@ local function float_width(code_win, col)
   return math.max(10, math.min(60, win_w - col))
 end
 
-local function float_title(sel)
-  return string.format(" Ask about L%d–%d ", sel.start_line, sel.end_line)
+local function apply_highlights(buf, lines, hls)
+  vim.api.nvim_buf_clear_namespace(buf, FLOAT_NS, 0, -1)
+  for _, hl in ipairs(hls) do
+    local row = hl.line
+    if row >= 0 and row < #lines then
+      if hl.line_hl_group then
+        vim.api.nvim_buf_set_extmark(buf, FLOAT_NS, row, 0, {
+          line_hl_group = hl.line_hl_group,
+        })
+      else
+        local line_text = lines[row + 1] or ""
+        local end_col = hl.col_end == -1 and #line_text or math.min(hl.col_end, #line_text)
+        local start_col = math.min(hl.col_start or 0, end_col)
+        vim.api.nvim_buf_set_extmark(buf, FLOAT_NS, row, start_col, {
+          end_row = row,
+          end_col = end_col,
+          hl_group = hl.hl_group,
+          hl_eol = hl.col_end == -1,
+        })
+      end
+    end
+  end
+end
+
+local function update_placeholder()
+  if not state or not state.buf or not vim.api.nvim_buf_is_valid(state.buf) then
+    return
+  end
+  vim.api.nvim_buf_clear_namespace(state.buf, PLACEHOLDER_NS, 0, -1)
+  if is_input_state(state.thread) then
+    return
+  end
+  local sel = state.thread and state.thread.selection
+  if not sel then
+    return
+  end
+  local row = (state.input_row or 1) - 1
+  local line = vim.api.nvim_buf_get_lines(state.buf, row, row + 1, false)[1] or ""
+  local typed = vim.trim((line:gsub("^›%s*", "")))
+  if typed == "" then
+    local col = math.min(#"› ", #line)
+    vim.api.nvim_buf_set_extmark(state.buf, PLACEHOLDER_NS, row, col, {
+      virt_text = {
+        { string.format("Follow up on L%d–%d…", sel.start_line, sel.end_line), "PiwrightMuted" },
+      },
+      virt_text_pos = "overlay",
+    })
+  end
+end
+
+local function win_config(code_win, pos, width, sel, input_only)
+  local cfg = {
+    relative = "win",
+    win = code_win,
+    row = pos.row,
+    col = pos.col,
+    width = width,
+    height = pos.height,
+    border = config.options.border,
+  }
+  if config.options.border ~= "none" then
+    cfg.title = " " .. title_text(sel) .. " "
+    cfg.title_pos = "left"
+    cfg.footer = parts_text(input_only and INPUT_FOOTER or ANSWER_FOOTER)
+  end
+  return cfg
 end
 
 function M.redraw(thread)
@@ -85,56 +368,26 @@ function M.redraw(thread)
   end
 
   local thr = thread or state.thread
-  local tail = vim.fn.fnamemodify(thr.file or "", ":t")
-  local all_lines, all_hls = sidebar.build_lines(thr, tail)
-
-  local lines = {}
-  for i = 4, #all_lines do
-    lines[#lines + 1] = all_lines[i]
-  end
-  while #lines > 0 and lines[#lines] == "" do
-    lines[#lines] = nil
-  end
-  lines[#lines + 1] = ""
-  lines[#lines + 1] = "› "
+  state.thread = thr
+  local sel = thr.selection
+  local info = vim.fn.getwininfo(state.code_win)[1] or {}
+  local width = float_width(state.code_win, info.textoff or 0)
+  local lines, hls, input_row = M.build_lines(thr, width)
+  state.input_row = input_row
 
   vim.api.nvim_buf_set_lines(state.buf, 0, -1, false, lines)
-  vim.api.nvim_buf_clear_namespace(state.buf, FLOAT_NS, 0, -1)
+  apply_highlights(state.buf, lines, hls)
+  update_placeholder()
 
-  for _, hl in ipairs(all_hls) do
-    local row = hl.line - 3
-    if row >= 0 and row < (#lines - 2) then
-      local line_text = lines[row + 1] or ""
-      local end_col = hl.col_end == -1 and #line_text or math.min(hl.col_end, #line_text)
-      local start_col = math.min(hl.col_start or 0, end_col)
-      vim.api.nvim_buf_set_extmark(state.buf, FLOAT_NS, row, start_col, {
-        end_row = row,
-        end_col = end_col,
-        hl_group = hl.hl_group,
-        hl_eol = hl.col_end == -1,
-      })
-    end
-  end
-
-  local sel = thr.selection
-  local height = math.min(12, math.max(1, #lines))
+  local height = math.min(MAX_HEIGHT, math.max(1, #lines))
   local pos = M.place(state.code_win, sel.start_line, sel.end_line, height)
-  local width = float_width(state.code_win, pos.col)
+  vim.api.nvim_win_set_config(
+    state.win,
+    win_config(state.code_win, pos, width, sel, is_input_state(thr))
+  )
 
-  vim.api.nvim_win_set_config(state.win, {
-    relative = "win",
-    win = state.code_win,
-    row = pos.row,
-    col = pos.col,
-    width = width,
-    height = height,
-    border = config.options.border,
-    title = float_title(sel),
-    title_pos = "left",
-    footer = "n next hint · <C-o> move to sidebar · q close",
-  })
-
-  pcall(vim.api.nvim_win_set_cursor, state.win, { #lines, #"› " })
+  local col = math.min(#"› ", #(lines[input_row] or ""))
+  pcall(vim.api.nvim_win_set_cursor, state.win, { input_row, col })
 end
 
 local function submit_prompt()
@@ -142,8 +395,9 @@ local function submit_prompt()
     return
   end
   local count = vim.api.nvim_buf_line_count(state.buf)
-  local last = vim.api.nvim_buf_get_lines(state.buf, count - 1, count, false)[1] or ""
-  local text = vim.trim((last:gsub("^›%s*", "")))
+  local row = math.max(1, math.min(count, state.input_row or count))
+  local line = vim.api.nvim_buf_get_lines(state.buf, row - 1, row, false)[1] or ""
+  local text = vim.trim((line:gsub("^›%s*", "")))
   if text == "" then
     return
   end
@@ -193,29 +447,23 @@ function M.open(to_sidebar)
     return
   end
 
+  local info = vim.fn.getwininfo(code_win)[1] or {}
+  local width = float_width(code_win, info.textoff or 0)
+  local lines, hls, input_row = M.build_lines(thread, width)
+  local height = math.min(MAX_HEIGHT, math.max(1, #lines))
+  local pos = M.place(code_win, s, e, height)
+
   local buf = vim.api.nvim_create_buf(false, true)
   vim.bo[buf].buftype = "nofile"
   vim.bo[buf].bufhidden = "wipe"
   vim.bo[buf].swapfile = false
   vim.bo[buf].filetype = "piwright"
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "› " })
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  apply_highlights(buf, lines, hls)
 
-  local pos = M.place(code_win, s, e, 1)
-  local width = float_width(code_win, pos.col)
-
-  local win = vim.api.nvim_open_win(buf, true, {
-    relative = "win",
-    win = code_win,
-    row = pos.row,
-    col = pos.col,
-    width = width,
-    height = 1,
-    style = "minimal",
-    border = config.options.border,
-    title = float_title(selection),
-    title_pos = "left",
-    footer = "<CR> ask · <Esc> cancel · <C-o> move to sidebar",
-  })
+  local cfg = win_config(code_win, pos, width, selection, true)
+  cfg.style = "minimal"
+  local win = vim.api.nvim_open_win(buf, true, cfg)
 
   vim.wo[win].winhighlight =
     "NormalFloat:PiwrightFloat,FloatTitle:PiwrightFloatTitle,FloatFooter:PiwrightMuted"
@@ -230,6 +478,7 @@ function M.open(to_sidebar)
     code_win = code_win,
     code_buf = code_buf,
     thread = thread,
+    input_row = input_row,
   }
 
   local map_opts = { buffer = buf, silent = true, nowait = true }
@@ -258,6 +507,31 @@ function M.open(to_sidebar)
   end, map_opts)
   vim.keymap.set({ "n", "i" }, "<C-o>", move_to_sidebar, map_opts)
 
+  vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, {
+    group = AUGROUP,
+    buffer = buf,
+    callback = update_placeholder,
+  })
+
+  vim.api.nvim_create_autocmd("CursorMoved", {
+    group = AUGROUP,
+    buffer = code_buf,
+    callback = function()
+      if not state or state.code_buf ~= code_buf then
+        return true
+      end
+      if vim.api.nvim_get_current_win() ~= state.code_win then
+        return
+      end
+      local row = vim.api.nvim_win_get_cursor(state.code_win)[1]
+      local sel = state.thread and state.thread.selection
+      if sel and (row < sel.start_line or row > sel.end_line) then
+        close_float(true)
+        return true
+      end
+    end,
+  })
+
   vim.api.nvim_create_autocmd("WinClosed", {
     group = AUGROUP,
     pattern = tostring(win),
@@ -267,7 +541,8 @@ function M.open(to_sidebar)
     end,
   })
 
-  pcall(vim.api.nvim_win_set_cursor, win, { 1, #"› " })
+  local col = math.min(#"› ", #(lines[input_row] or ""))
+  pcall(vim.api.nvim_win_set_cursor, win, { input_row, col })
   vim.cmd("startinsert!")
 end
 

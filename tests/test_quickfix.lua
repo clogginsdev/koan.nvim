@@ -11,8 +11,8 @@ function T.items_shape()
 
   local got = quickfix.items(7, notes)
   h.eq(got, {
-    { bufnr = 7, lnum = 12, col = 1, text = "piwright: Check boundary condition", type = "W" },
-    { bufnr = 7, lnum = 42, col = 1, text = "piwright: Unused return value", type = "W" },
+    { bufnr = 7, lnum = 12, col = 1, text = "Check boundary condition", type = "W" },
+    { bufnr = 7, lnum = 42, col = 1, text = "Unused return value", type = "W" },
   })
 end
 
@@ -27,7 +27,7 @@ function T.set_updates_quickfix_list()
   h.eq(qf.title, "Piwright Review")
   h.eq(#qf.items, 1)
   h.eq(qf.items[1].lnum, 3)
-  h.eq(qf.items[1].text, "piwright: Verify error path")
+  h.eq(qf.items[1].text, "Verify error path")
   h.eq(qf.items[1].type, "W")
 
   vim.api.nvim_buf_delete(buf, { force = true })

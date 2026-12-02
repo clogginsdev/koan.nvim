@@ -1,10 +1,13 @@
 local chat = require("piwright.chat")
 local config = require("piwright.config")
-local hints = require("piwright.hints")
+local transcript = require("piwright.transcript")
 
 local M = {}
 
 local SPINNER = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
+local SIDEBAR_FILLCHARS =
+  "vert: ,horiz: ,horizup: ,horizdown: ,vertleft: ,vertright: ,verthoriz: ,eob: "
+
 local HL_NS = vim.api.nvim_create_namespace("piwright_sidebar")
 local INPUT_NS = vim.api.nvim_create_namespace("piwright_sidebar_input")
 local AUGROUP = vim.api.nvim_create_augroup("PiwrightSidebar", { clear = true })
@@ -14,6 +17,7 @@ local input_buf = nil
 local transcript_win = nil
 local input_win = nil
 local last_code_win = nil
+local saved_code_win = nil
 local input_placeholder = nil
 local spinner_timer = nil
 local spinner_idx = 1
@@ -80,197 +84,8 @@ local function current_file_tail(thread)
   return tail
 end
 
-local function add_offline_block(add)
-  add("✕ Can't reach " .. (config.options.model_name or "SubQ Savant"), "PiwrightError")
-  add(
-    string.format(
-      "No response after %d s. Your question is kept and nothing in your buffer changed. Keep coding.",
-      config.options.timeout_seconds or 30
-    ),
-    "PiwrightText"
-  )
-  add("r retry   :checkhealth piwright", "PiwrightMuted")
-  add(
-    "Coach review skips scans while offline. Comments already in your code stay put.",
-    "PiwrightMuted"
-  )
-  add(
-    string.format(
-      'Retrying on its own in %d s. Model and endpoint are set in require("piwright").setup().',
-      config.options.retry_seconds or 20
-    ),
-    "PiwrightMuted"
-  )
-end
-
-function M.build_lines(thread, file_name)
-  local lines = {}
-  local highlights = {}
-
-  local function add(text, hl_group)
-    local row = #lines
-    lines[row + 1] = text
-    if hl_group then
-      highlights[#highlights + 1] = {
-        line = row,
-        hl_group = hl_group,
-        col_start = 0,
-        col_end = -1,
-      }
-    end
-    return row
-  end
-
-  local function add_hl(row, hl_group, col_start, col_end)
-    highlights[#highlights + 1] = {
-      line = row,
-      hl_group = hl_group,
-      col_start = col_start,
-      col_end = col_end,
-    }
-  end
-
-  local function add_selection(sel, fallback_file)
-    local tail = vim.fn.fnamemodify((thread and thread.file) or fallback_file or "", ":t")
-    if tail == "" then
-      tail = "[No Name]"
-    end
-    add(string.format("%s:%d–%d  selection", tail, sel.start_line, sel.end_line), "PiwrightMuted")
-    for _, line in ipairs(sel.lines or {}) do
-      add("▎ " .. line, "PiwrightMuted")
-    end
-    add("")
-  end
-
-  local header_row = add("π piwright  coach")
-  add_hl(header_row, "PiwrightTutor", 0, #"π")
-  add_hl(header_row, "PiwrightMuted", #"π piwright  ", -1)
-
-  local display_file = (file_name and file_name ~= "") and file_name or "[No Name]"
-  add(display_file, "PiwrightMuted")
-  add("")
-
-  local turns = thread and thread.turns or {}
-  if not thread or #turns == 0 then
-    local user_name = config.options.user_name
-    local greeting
-    if user_name and user_name ~= "" then
-      greeting = "Hi "
-        .. user_name
-        .. ". I'm here to coach. You write the code; I'll help you think it through."
-    else
-      greeting = "Hi. I'm here to coach. You write the code; I'll help you think it through."
-    end
-
-    add(greeting, "PiwrightText")
-    add("")
-    add("What do you need?", "PiwrightText")
-    add("")
-    local r1 = add("1  Getting started   plan the first steps")
-    add_hl(r1, "PiwrightTutor", 0, 1)
-    add_hl(r1, "PiwrightMuted", 21, -1)
-    local r2 = add("2  I'm stuck         hints, one level at a time")
-    add_hl(r2, "PiwrightTutor", 0, 1)
-    add_hl(r2, "PiwrightMuted", 21, -1)
-    local r3 = add("3  Review            notes on what you wrote")
-    add_hl(r3, "PiwrightTutor", 0, 1)
-    add_hl(r3, "PiwrightMuted", 21, -1)
-    add("")
-    add("Or select lines and press <leader>pa to ask about them.", "PiwrightMuted")
-
-    if thread and thread.selection then
-      add("")
-      add_selection(thread.selection, display_file)
-    end
-  else
-    local last_tutor_idx = nil
-    local last_steps_idx = nil
-    for i, turn in ipairs(turns) do
-      if turn.role == "assistant" and turn.kind ~= "error" and turn.kind ~= "note" then
-        last_tutor_idx = i
-      end
-      if turn.kind == "steps" then
-        last_steps_idx = i
-      end
-    end
-
-    local shown_selection = false
-    for i, turn in ipairs(turns) do
-      if turn.role == "user" and thread.selection and not shown_selection then
-        shown_selection = true
-        add_selection(thread.selection, display_file)
-      end
-
-      if turn.kind == "error" then
-        add_offline_block(add)
-      elseif turn.kind == "note" then
-        for _, line in ipairs(vim.split(turn.content or "", "\n", { plain = true })) do
-          add(line, "PiwrightMuted")
-        end
-      elseif turn.role == "user" then
-        local stamp = os.date("%H:%M", turn.time or thread.created or os.time())
-        local row = add("you  " .. stamp)
-        add_hl(row, "PiwrightUser", 0, 3)
-        add_hl(row, "PiwrightMuted", 5, -1)
-        for _, line in ipairs(vim.split(turn.content or "", "\n", { plain = true })) do
-          add(line, "PiwrightUser")
-        end
-      else
-        local stamp = os.date("%H:%M", turn.time or thread.created or os.time())
-        local row = add("tutor  " .. stamp)
-        add_hl(row, "PiwrightTutor", 0, 5)
-        add_hl(row, "PiwrightMuted", 7, -1)
-        for _, line in ipairs(vim.split(turn.content or "", "\n", { plain = true })) do
-          add(line, "PiwrightText")
-        end
-
-        if turn.kind == "steps" and i == last_steps_idx and thread.steps and #thread.steps.items > 0 then
-          add("")
-          for idx, item in ipairs(thread.steps.items) do
-            local label = string.format("%d  %s", idx, item.title or "")
-            if idx == thread.steps.current then
-              add(label .. "  now", "PiwrightHint")
-            else
-              add(label, "PiwrightText")
-            end
-            add("   " .. (item.question or ""), "PiwrightMuted")
-          end
-          add("")
-          add("<leader>pn  next step when ready", "PiwrightMuted")
-          add(string.format("%d steps shown, more later", #thread.steps.items), "PiwrightMuted")
-        end
-
-        if thread.mode == "stuck" and i == last_tutor_idx and thread.hints then
-          add("")
-          for n = 1, 3 do
-            add(hints.header(thread.hints, n), "PiwrightHint")
-          end
-          add(hints.bar(thread.hints.level), "PiwrightHint")
-          add("<leader>pn next hint   <leader>pb back", "PiwrightMuted")
-        end
-      end
-
-      add("")
-    end
-  end
-
-  if thread then
-    if thread.status == "offline" then
-      add_offline_block(add)
-    elseif thread.status == "error" then
-      add("✕ " .. (thread.error or "Request failed"), "PiwrightError")
-      add("r retry   :checkhealth piwright", "PiwrightMuted")
-    elseif thread.status == "thinking" or thread.status == "streaming" then
-      add("▍", "PiwrightTutor")
-    elseif thread.status == "stopped" then
-      local last = turns[#turns]
-      if not (last and last.kind == "note" and last.content == "stopped") then
-        add("stopped", "PiwrightMuted")
-      end
-    end
-  end
-
-  return lines, highlights
+function M.build_lines(thread, width)
+  return transcript.build(thread, width)
 end
 
 local function stop_spinner()
@@ -281,6 +96,36 @@ local function stop_spinner()
   end
 end
 
+local function format_winbar()
+  local left = "%#PiwrightTutor#π %#PiwrightText#piwright  %#PiwrightMuted#coach"
+  local right = {}
+
+  local current = chat.current
+  if current and (current.status == "thinking" or current.status == "streaming") then
+    right[#right + 1] = "%#PiwrightTutor#" .. SPINNER[spinner_idx] .. " " .. current.status
+  end
+
+  local win = M.code_win()
+  local code_buf = (win and vim.api.nvim_win_is_valid(win)) and vim.api.nvim_win_get_buf(win) or nil
+  if code_buf then
+    local ok_coach, coach = pcall(require, "piwright.coach")
+    if ok_coach and type(coach) == "table" and type(coach.summary) == "function" then
+      local ok_sum, summary = pcall(coach.summary, code_buf)
+      if ok_sum and type(summary) == "string" and summary ~= "" then
+        local count_text = summary:match("(%d+ open)")
+        if count_text then
+          right[#right + 1] = "%#PiwrightGhostSign#◆ %#PiwrightText#" .. count_text
+        end
+      end
+    end
+  end
+
+  local tail = current_file_tail(current):gsub("%%", "%%%%")
+  right[#right + 1] = "%#PiwrightMuted#" .. tail
+
+  return left .. "%=" .. table.concat(right, "  ")
+end
+
 local function update_winbar()
   if not transcript_win or not vim.api.nvim_win_is_valid(transcript_win) then
     stop_spinner()
@@ -289,9 +134,8 @@ local function update_winbar()
 
   local current = chat.current
   local busy = current and (current.status == "thinking" or current.status == "streaming")
+  vim.wo[transcript_win].winbar = format_winbar()
   if busy then
-    local frame = SPINNER[spinner_idx]
-    vim.wo[transcript_win].winbar = frame .. " " .. current.status
     if not spinner_timer then
       spinner_timer = vim.uv.new_timer()
       spinner_timer:start(
@@ -305,17 +149,16 @@ local function update_winbar()
           local thr = chat.current
           if not thr or (thr.status ~= "thinking" and thr.status ~= "streaming") then
             stop_spinner()
-            vim.wo[transcript_win].winbar = "π piwright  coach"
+            vim.wo[transcript_win].winbar = format_winbar()
             return
           end
           spinner_idx = (spinner_idx % #SPINNER) + 1
-          vim.wo[transcript_win].winbar = SPINNER[spinner_idx] .. " " .. thr.status
+          vim.wo[transcript_win].winbar = format_winbar()
         end)
       )
     end
   else
     stop_spinner()
-    vim.wo[transcript_win].winbar = "π piwright  coach"
   end
 end
 
@@ -347,10 +190,52 @@ local function update_input_extmarks()
   })
 end
 
-local function apply_win_options(win)
+local function append_opt(current, item)
+  if current == nil or current == "" then
+    return item
+  end
+  return current .. "," .. item
+end
+
+local function style_code_win(win)
+  if not win or not vim.api.nvim_win_is_valid(win) then
+    return
+  end
+  if saved_code_win and saved_code_win.win == win then
+    return
+  end
+  saved_code_win = {
+    win = win,
+    fillchars = vim.wo[win].fillchars,
+    winhighlight = vim.wo[win].winhighlight,
+  }
+  vim.wo[win].fillchars = append_opt(saved_code_win.fillchars, "vert: ")
   vim.wo[win].winhighlight =
-    "Normal:PiwrightNormal,WinSeparator:PiwrightSeparator,EndOfBuffer:PiwrightNormal"
-  vim.wo[win].fillchars = "vert: ,eob: "
+    append_opt(saved_code_win.winhighlight, "WinSeparator:PiwrightSeparator")
+end
+
+local function restore_code_win()
+  if not saved_code_win then
+    return
+  end
+  local saved = saved_code_win
+  saved_code_win = nil
+  if saved.win and vim.api.nvim_win_is_valid(saved.win) then
+    vim.wo[saved.win].fillchars = saved.fillchars
+    vim.wo[saved.win].winhighlight = saved.winhighlight
+  end
+end
+
+local function apply_win_options(win, is_input)
+  if is_input then
+    vim.wo[win].winhighlight =
+      "Normal:PiwrightFloat,WinSeparator:PiwrightSeparator,EndOfBuffer:PiwrightNormal"
+  else
+    vim.wo[win].winhighlight =
+      "Normal:PiwrightNormal,WinSeparator:PiwrightSeparator,EndOfBuffer:PiwrightNormal,WinBar:PiwrightNormal,WinBarNC:PiwrightNormal"
+    vim.wo[win].breakindent = true
+  end
+  vim.wo[win].fillchars = SIDEBAR_FILLCHARS
   vim.wo[win].number = false
   vim.wo[win].relativenumber = false
   vim.wo[win].signcolumn = "no"
@@ -368,7 +253,8 @@ end
 
 local function jump_from_transcript()
   local line = vim.trim(vim.api.nvim_get_current_line())
-  local num_str = line:match("^L(%d+)")
+  local coach_num = line:match("^◆%s*L(%d+)")
+  local num_str = coach_num or line:match("^L(%d+)")
   if not num_str then
     return
   end
@@ -383,6 +269,14 @@ local function jump_from_transcript()
   local lnum = math.max(1, math.min(max_line, tonumber(num_str)))
   vim.api.nvim_set_current_win(win)
   vim.api.nvim_win_set_cursor(win, { lnum, 0 })
+
+  if coach_num then
+    local coach = require("piwright.coach")
+    local item = coach.item_at_cursor()
+    if item then
+      require("piwright.coach_float").open(item)
+    end
+  end
 end
 
 local function pick_if_empty(key)
@@ -486,6 +380,7 @@ function M.open()
   if is_normal_code_win(cur) then
     last_code_win = cur
   end
+  style_code_win(M.code_win())
 
   local tbuf = ensure_transcript_buf()
   local ibuf = ensure_input_buf()
@@ -496,14 +391,14 @@ function M.open()
     win = -1,
     width = width,
   })
-  apply_win_options(transcript_win)
+  apply_win_options(transcript_win, false)
 
   input_win = vim.api.nvim_open_win(ibuf, false, {
     split = "below",
     win = transcript_win,
     height = 3,
   })
-  apply_win_options(input_win)
+  apply_win_options(input_win, true)
   vim.wo[input_win].winfixheight = true
 
   M.render(chat.current)
@@ -520,6 +415,7 @@ function M.close()
   end
   input_win = nil
   transcript_win = nil
+  restore_code_win()
 end
 
 function M.toggle()
@@ -574,23 +470,29 @@ function M.render(thread)
   local at_bottom = cursor_row >= old_count
 
   local current = chat.current
-  local file_name = current_file_tail(current)
-  local lines, hls = M.build_lines(current, file_name)
+  local width = vim.api.nvim_win_get_width(transcript_win)
+  local lines, hls = M.build_lines(current, width)
 
   vim.bo[tbuf].modifiable = true
   vim.api.nvim_buf_set_lines(tbuf, 0, -1, false, lines)
   vim.api.nvim_buf_clear_namespace(tbuf, HL_NS, 0, -1)
 
   for _, hl in ipairs(hls) do
-    local line_text = lines[hl.line + 1] or ""
-    local end_col = hl.col_end == -1 and #line_text or math.min(hl.col_end, #line_text)
-    local start_col = math.min(hl.col_start or 0, end_col)
-    vim.api.nvim_buf_set_extmark(tbuf, HL_NS, hl.line, start_col, {
-      end_row = hl.line,
-      end_col = end_col,
-      hl_group = hl.hl_group,
-      hl_eol = hl.col_end == -1,
-    })
+    if hl.line_hl_group then
+      vim.api.nvim_buf_set_extmark(tbuf, HL_NS, hl.line, 0, {
+        line_hl_group = hl.line_hl_group,
+      })
+    else
+      local line_text = lines[hl.line + 1] or ""
+      local end_col = hl.col_end == -1 and #line_text or math.min(hl.col_end, #line_text)
+      local start_col = math.min(hl.col_start or 0, end_col)
+      vim.api.nvim_buf_set_extmark(tbuf, HL_NS, hl.line, start_col, {
+        end_row = hl.line,
+        end_col = end_col,
+        hl_group = hl.hl_group,
+        hl_eol = hl.col_end == -1,
+      })
+    end
   end
 
   vim.bo[tbuf].modifiable = false
