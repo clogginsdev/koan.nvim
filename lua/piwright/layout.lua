@@ -75,28 +75,50 @@ function M.wrap(text, max_width)
   return out
 end
 
+local function line_rows(win, s, e, info)
+  local topline = info.topline or 1
+  local sel_top = s - topline
+  local below_row = e - topline + 1
+  local base_row = (info.winrow or 1) + (info.winbar or 0)
+  local buf = vim.api.nvim_win_get_buf(win)
+  local count = vim.api.nvim_buf_line_count(buf)
+  if s >= 1 and s <= count then
+    local ok, sp = pcall(vim.fn.screenpos, win, s, 1)
+    if ok and type(sp) == "table" and sp.row and sp.row > 0 then
+      sel_top = sp.row - base_row
+    end
+  end
+  if e >= 1 and e <= count then
+    local eline = vim.api.nvim_buf_get_lines(buf, e - 1, e, false)[1] or ""
+    local ok, sp = pcall(vim.fn.screenpos, win, e, math.max(1, #eline))
+    if ok and type(sp) == "table" and sp.row and sp.row > 0 then
+      below_row = sp.row - base_row + 1
+    end
+  end
+  return sel_top, below_row
+end
+
 function M.place(win, s, e, height)
   local info = vim.fn.getwininfo(win)[1] or {}
-  local topline = info.topline or 1
   local col = info.textoff or 0
   local win_height = info.height or vim.api.nvim_win_get_height(win)
   local border_h = config.options.border ~= "none" and 2 or 0
 
-  local below_row = e - topline + 1
+  local sel_top, below_row = line_rows(win, s, e, info)
   local space_below = win_height - below_row - border_h
   if below_row >= 0 and space_below >= height then
     return { row = below_row, col = col, height = height }
   end
 
-  local sel_top = s - topline
-  local space_above = sel_top - border_h
+  local above_limit = math.min(sel_top, win_height)
+  local space_above = above_limit - border_h
   if space_above >= height then
-    return { row = sel_top - height - border_h, col = col, height = height }
+    return { row = above_limit - height - border_h, col = col, height = height }
   end
 
   if space_above > space_below and space_above >= 1 then
     local h = math.max(1, math.min(height, space_above))
-    return { row = sel_top - h - border_h, col = col, height = h }
+    return { row = above_limit - h - border_h, col = col, height = h }
   end
 
   local row = math.max(0, math.min(below_row, math.max(0, win_height - 1 - border_h)))

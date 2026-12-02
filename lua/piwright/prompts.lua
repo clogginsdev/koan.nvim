@@ -35,12 +35,25 @@ function M.mode_instruction(mode, level)
 end
 
 function M.file_context(ctx)
-  local out = "File: " .. (ctx.path or "") .. "\n```" .. (ctx.filetype or "") .. "\n" .. (ctx.text or "") .. "\n```"
+  local ft = ctx.filetype or ""
   if ctx.selection then
     local sel = ctx.selection
-    out = out .. string.format("\nSelected lines %d-%d:\n```\n%s\n```", sel.start_line, sel.end_line, sel.text or "")
+    local header = "File: " .. (ctx.path or "")
+    if ft ~= "" then
+      header = header .. " (" .. ft .. ")"
+    end
+    return string.format(
+      "%s\nThe user is asking about ONLY these selected lines %d-%d:\n```%s\n%s\n```\nThe rest of the file is background, not the question's focus:\n```%s\n%s\n```",
+      header,
+      sel.start_line,
+      sel.end_line,
+      ft,
+      sel.text or "",
+      ft,
+      ctx.text or ""
+    )
   end
-  return out
+  return "File: " .. (ctx.path or "") .. "\n```" .. ft .. "\n" .. (ctx.text or "") .. "\n```"
 end
 
 function M.messages(ctx)
@@ -56,10 +69,15 @@ function M.messages(ctx)
   end
 
   local instruction = M.mode_instruction(ctx.mode, ctx.level)
-  local question = ctx.question
   local last_content = instruction
+  if ctx.selection then
+    local sel = ctx.selection
+    last_content = last_content
+      .. string.format("\nThe question is about the selected lines %d-%d only.", sel.start_line, sel.end_line)
+  end
+  local question = ctx.question
   if question and vim.trim(question) ~= "" then
-    last_content = instruction .. "\n\n" .. question
+    last_content = last_content .. "\n\n" .. question
   end
 
   list[#list + 1] = { role = "user", content = last_content }

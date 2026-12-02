@@ -283,6 +283,13 @@ function M.open(item)
     "NormalFloat:PiwrightFloat,FloatTitle:PiwrightFloatTitle,FloatFooter:PiwrightMuted"
   vim.wo[active_win].wrap = true
   vim.wo[active_win].linebreak = true
+  vim.wo[active_win].number = false
+  vim.wo[active_win].relativenumber = false
+  vim.wo[active_win].cursorline = false
+  vim.wo[active_win].cursorcolumn = false
+  vim.wo[active_win].list = false
+  vim.wo[active_win].signcolumn = "no"
+  vim.wo[active_win].foldcolumn = "0"
 
   local coach = require("piwright.coach")
   if active_buf and vim.api.nvim_buf_is_valid(active_buf) and coach.buffers[active_buf] then

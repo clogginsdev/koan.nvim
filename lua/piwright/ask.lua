@@ -99,8 +99,19 @@ function M.active()
   }
 end
 
-function M.build_lines(thread, width)
+local function strip_fences(text)
+  local out = {}
+  for _, line in ipairs(vim.split(text or "", "\n", { plain = true })) do
+    if not line:match("^%s*```+[^`]*$") then
+      out[#out + 1] = line
+    end
+  end
+  return table.concat(out, "\n")
+end
+
+function M.build_lines(thread, width, max_height)
   width = type(width) == "number" and width or 60
+  local cap = math.max(1, math.min(MAX_HEIGHT, type(max_height) == "number" and max_height or MAX_HEIGHT))
   local sel = (thread and thread.selection) or { start_line = 1, end_line = 1 }
   local borderless = config.options.border == "none"
   local title = title_text(sel)
@@ -155,7 +166,8 @@ function M.build_lines(thread, width)
         else
           local group = turn.kind == "error" and "PiwrightError"
             or (turn.kind == "note" and "PiwrightMuted" or "PiwrightText")
-          for _, tline in ipairs(layout.wrap(turn.content or "", width)) do
+          local content = strip_fences(turn.content or "")
+          for _, tline in ipairs(layout.wrap(content, width)) do
             body[#body + 1] = make_line_row(tline, group)
           end
           body[#body + 1] = { text = "", hls = {} }
@@ -199,14 +211,42 @@ function M.build_lines(thread, width)
     end
   end
 
-  local max_body = math.max(0, MAX_HEIGHT - #top - #bottom)
+  if #top + #bottom > cap and #top > 1 and top[#top].text == "" then
+    table.remove(top)
+  end
+  if #top + #bottom > cap then
+    for i = #bottom, 1, -1 do
+      if bottom[i].text == "" and not bottom[i].is_input then
+        table.remove(bottom, i)
+        if #top + #bottom <= cap then
+          break
+        end
+      end
+    end
+  end
+  if #top + #bottom > cap then
+    for i = #bottom, 1, -1 do
+      if not bottom[i].is_input then
+        table.remove(bottom, i)
+        if #top + #bottom <= cap then
+          break
+        end
+      end
+    end
+  end
+  while #top > 0 and #top + #bottom > cap do
+    table.remove(top)
+  end
+
+  local max_body = math.max(0, cap - #top - #bottom)
   local body_start = 1
   if #body > max_body then
-    body_start = #body - max_body + 1
-    if last_user_row and body_start < last_user_row then
+    if last_user_row and (#body - last_user_row + 1) <= max_body then
       body_start = last_user_row
+    else
+      body_start = #body - max_body + 1
     end
-    if #top > 0 and body[body_start] and body[body_start].text == "" then
+    while #top > 0 and body[body_start] and body[body_start].text == "" do
       body_start = body_start + 1
     end
   end
@@ -373,14 +413,17 @@ function M.redraw(thread)
   local info = vim.fn.getwininfo(state.code_win)[1] or {}
   local width = float_width(state.code_win, info.textoff or 0)
   local lines, hls, input_row = M.build_lines(thr, width)
+  local height = math.min(MAX_HEIGHT, math.max(1, #lines))
+  local pos = M.place(state.code_win, sel.start_line, sel.end_line, height)
+  if pos.height < #lines then
+    lines, hls, input_row = M.build_lines(thr, width, pos.height)
+  end
   state.input_row = input_row
 
   vim.api.nvim_buf_set_lines(state.buf, 0, -1, false, lines)
   apply_highlights(state.buf, lines, hls)
   update_placeholder()
 
-  local height = math.min(MAX_HEIGHT, math.max(1, #lines))
-  local pos = M.place(state.code_win, sel.start_line, sel.end_line, height)
   vim.api.nvim_win_set_config(
     state.win,
     win_config(state.code_win, pos, width, sel, is_input_state(thr))
@@ -452,6 +495,9 @@ function M.open(to_sidebar)
   local lines, hls, input_row = M.build_lines(thread, width)
   local height = math.min(MAX_HEIGHT, math.max(1, #lines))
   local pos = M.place(code_win, s, e, height)
+  if pos.height < #lines then
+    lines, hls, input_row = M.build_lines(thread, width, pos.height)
+  end
 
   local buf = vim.api.nvim_create_buf(false, true)
   vim.bo[buf].buftype = "nofile"
@@ -469,6 +515,13 @@ function M.open(to_sidebar)
     "NormalFloat:PiwrightFloat,FloatTitle:PiwrightFloatTitle,FloatFooter:PiwrightMuted"
   vim.wo[win].wrap = true
   vim.wo[win].linebreak = true
+  vim.wo[win].number = false
+  vim.wo[win].relativenumber = false
+  vim.wo[win].cursorline = false
+  vim.wo[win].cursorcolumn = false
+  vim.wo[win].list = false
+  vim.wo[win].signcolumn = "no"
+  vim.wo[win].foldcolumn = "0"
 
   highlight_selection(code_buf, s, e)
 

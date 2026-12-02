@@ -433,4 +433,68 @@ function T.stream_callbacks_stop_and_errors()
   end
 end
 
+function T.decide_parses_captured_snap_bodies_and_rejects_bad_noul()
+  config.setup()
+  local orig_system = vim.system
+  local next_res = nil
+
+  vim.system = function(_, _, on_exit)
+    on_exit(next_res)
+    return { kill = function() end }
+  end
+
+  local ok, err = pcall(function()
+    with_env("SUBQ_API_KEY", "sk-stub", function()
+      local cases = {
+        {
+          stdout = '{"answers":{"has_code":{"type":"noul","noul":0.9849}},"model":"subq-snap-1.2","usage":{"input_tokens":120,"output_tokens":0}}\n200',
+          expected = 0.9849,
+        },
+        {
+          stdout = '{"answers":{"has_code":{"type":"noul","noul":0.0018}},"model":"subq-snap-1.2","usage":{"input_tokens":110,"output_tokens":0}}\n200',
+          expected = 0.0018,
+        },
+        {
+          stdout = '{"answers":{"has_code":{"type":"noul","noul":0.084988921880722}},"model":"subq-snap-1.2"}\n200',
+          expected = 0.084988921880722,
+        },
+      }
+
+      for _, c in ipairs(cases) do
+        next_res = { code = 0, stdout = c.stdout }
+        local got_err, got_prob
+        subq.decide("state", "has_code", "inst", {}, function(e, p)
+          got_err, got_prob = e, p
+        end)
+        wait_done(function()
+          return got_prob ~= nil or got_err ~= nil
+        end)
+        h.eq(got_err, nil)
+        h.eq(got_prob, c.expected)
+      end
+
+      for _, bad in ipairs({
+        '{"answers":{"has_code":{"type":"noul"}},"model":"subq-snap-1.2"}\n200',
+        '{"answers":{"has_code":{"type":"noul","noul":"high"}},"model":"subq-snap-1.2"}\n200',
+      }) do
+        next_res = { code = 0, stdout = bad }
+        local got_err, got_prob
+        subq.decide("state", "has_code", "inst", {}, function(e, p)
+          got_err, got_prob = e, p
+        end)
+        wait_done(function()
+          return got_err ~= nil
+        end)
+        h.eq(got_err, "bad decision")
+        h.eq(got_prob, nil)
+      end
+    end)
+  end)
+
+  vim.system = orig_system
+  if not ok then
+    error(err)
+  end
+end
+
 return T

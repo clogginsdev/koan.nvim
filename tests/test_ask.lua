@@ -123,6 +123,8 @@ function T.build_lines_compact_answer_and_scrolls_long_body()
   thread.turns[#thread.turns] = { role = "assistant", content = table.concat(long_lines, "\n"), time = 0 }
   local long_clipped, _, long_input = ask.build_lines(thread, 60)
   h.ok(#long_clipped <= 14, "long reply must cap at 14 rows")
+  h.ok(long_clipped[1]:find("Ask about L34–39", 1, true), "title must stay visible on long follow-up")
+  h.ok(has_line(long_clipped, "Hint 1/3  question"), "hint must stay visible on long follow-up")
   h.eq(long_clipped[long_input], "› ")
   h.eq(long_clipped[#long_clipped], "n next hint · <C-o> move to sidebar · q close")
   h.ok(has_line(long_clipped, "Detail line 10"), "newest body lines must remain visible")
@@ -218,6 +220,141 @@ function T.ask_redraw_sets_followup_placeholder_and_title_hl()
   vim.cmd("stopinsert")
   if vim.api.nvim_win_is_valid(code_win) then
     vim.api.nvim_set_current_win(code_win)
+  end
+  vim.api.nvim_buf_delete(buf, { force = true })
+  config.setup()
+  if not ok then
+    error(err)
+  end
+end
+
+function T.build_lines_strips_fences_and_caps_long_single_reply()
+  config.setup({ border = "none" })
+  local buf = vim.api.nvim_create_buf(false, true)
+  local thread = chat.new_thread(buf, {
+    source = "float",
+    mode = "ask",
+    selection = { start_line = 5, end_line = 8, lines = { "function M.new() end" } },
+  })
+  local raw = "Try tracing it:\n```lua\nlocal x = 1\n```\nWhat value does x hold?"
+  thread.turns = {
+    { role = "user", content = "what does this do?", time = 0 },
+    { role = "assistant", content = raw, time = 0 },
+  }
+
+  local lines = ask.build_lines(thread, 60)
+  h.eq(has_line(lines, "```"), false, "markdown fences must be stripped from display")
+  h.ok(has_line(lines, "local x = 1"), "inner fence lines must remain visible as plain text")
+  h.eq(thread.turns[2].content, raw, "fence stripping must be display-only")
+
+  local long_reply = {}
+  for i = 1, 16 do
+    long_reply[i] = string.format("Answer line %02d", i)
+  end
+  thread.turns[2].content = table.concat(long_reply, "\n")
+  local capped, _, input_row = ask.build_lines(thread, 60)
+  h.ok(#capped <= 14, "single long reply must cap at MAX_HEIGHT")
+  h.ok(capped[1]:find("Ask about L5–8", 1, true), "title must stay visible when reply is long")
+  h.ok(has_line(capped, "Hint 1/3  question"), "hint row must stay visible")
+  h.eq(capped[input_row], "› ", "input row must stay visible")
+  h.eq(capped[#capped], "n next hint · <C-o> move to sidebar · q close", "footer must stay visible")
+  h.ok(has_line(capped, "Answer line 16"), "tail of long assistant text must be kept")
+  h.eq(has_line(capped, "Answer line 01"), false, "start of long assistant text should be clipped")
+
+  h.eq(has_line(capped, "you  what does this do?"), false, "you-line should clip when exchange exceeds max_body")
+
+  local smaller, _, small_input = ask.build_lines(thread, 60, 10)
+  h.ok(#smaller <= 10, "explicit max_height must cap lines")
+  h.ok(smaller[1]:find("Ask about L5–8", 1, true))
+  h.ok(has_line(smaller, "Hint 1/3  question"))
+  h.eq(smaller[small_input], "› ")
+  h.eq(smaller[#smaller], "n next hint · <C-o> move to sidebar · q close")
+  h.ok(has_line(smaller, "Answer line 16"))
+
+  for _, tight_cap in ipairs({ 6, 5, 4 }) do
+    local tight, _, tight_input = ask.build_lines(thread, 60, tight_cap)
+    h.ok(#tight <= tight_cap, "tight cap " .. tight_cap .. " must never be exceeded")
+    h.ok(tight[1]:find("Ask about L5–8", 1, true), "title must stay visible at cap " .. tight_cap)
+    h.ok(has_line(tight, "Hint 1/3  question"), "hint must stay visible at cap " .. tight_cap)
+    h.eq(tight[tight_input], "› ", "input must stay visible at cap " .. tight_cap)
+    h.eq(tight[#tight], "n next hint · <C-o> move to sidebar · q close", "footer must stay visible at cap " .. tight_cap)
+  end
+
+  -- Exact fit boundary: earlier turns push #body > max_body (8), while the latest exchange
+  -- is exactly 8 body rows (you + blank + 5 assistant lines + blank) vs 9 body rows.
+  thread.turns = {
+    { role = "user", content = "first question", time = 0 },
+    { role = "assistant", content = "first answer", time = 0 },
+    { role = "user", content = "latest question", time = 0 },
+    { role = "assistant", content = table.concat({ "L1", "L2", "L3", "L4", "L5" }, "\n"), time = 0 },
+  }
+  local exact, _, exact_input = ask.build_lines(thread, 60, 14)
+  h.ok(#exact <= 14)
+  h.eq(exact[3], "you  latest question", "exact-fit exchange should start at last_user_row")
+  h.ok(has_line(exact, "L5"))
+  h.eq(exact[exact_input], "› ")
+  h.eq(exact[#exact], "n next hint · <C-o> move to sidebar · q close")
+
+  thread.turns[4].content = table.concat({ "L1", "L2", "L3", "L4", "L5", "L6" }, "\n")
+  local over_one, _, over_input = ask.build_lines(thread, 60, 14)
+  h.ok(#over_one <= 14, "one line over max_body must clip to cap")
+  h.ok(over_one[1]:find("Ask about L5–8", 1, true))
+  h.eq(has_line(over_one, "you  latest question"), false, "exchange over max_body should keep tail")
+  h.ok(has_line(over_one, "L6"))
+  h.eq(over_one[over_input], "› ")
+  h.eq(over_one[#over_one], "n next hint · <C-o> move to sidebar · q close")
+
+  config.setup()
+  vim.api.nvim_buf_delete(buf, { force = true })
+end
+
+function T.ask_open_sets_clean_float_window_options()
+  config.setup({ border = "none" })
+  local code_win = sidebar.code_win()
+  vim.api.nvim_set_current_win(code_win)
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_set_current_buf(buf)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "a", "b", "c", "d", "e", "f" })
+  vim.api.nvim_buf_set_mark(buf, "<", 2, 0, {})
+  vim.api.nvim_buf_set_mark(buf, ">", 4, 0, {})
+
+  local saved = {
+    number = vim.wo[code_win].number,
+    relativenumber = vim.wo[code_win].relativenumber,
+    cursorline = vim.wo[code_win].cursorline,
+    cursorcolumn = vim.wo[code_win].cursorcolumn,
+    list = vim.wo[code_win].list,
+    signcolumn = vim.wo[code_win].signcolumn,
+    foldcolumn = vim.wo[code_win].foldcolumn,
+  }
+  vim.wo[code_win].number = true
+  vim.wo[code_win].relativenumber = true
+  vim.wo[code_win].cursorline = true
+  vim.wo[code_win].cursorcolumn = true
+  vim.wo[code_win].list = true
+  vim.wo[code_win].signcolumn = "yes"
+  vim.wo[code_win].foldcolumn = "1"
+
+  local ok, err = pcall(function()
+    ask.open(false)
+    vim.cmd("stopinsert")
+    local fwin = vim.api.nvim_get_current_win()
+    h.eq(vim.wo[fwin].number, false)
+    h.eq(vim.wo[fwin].relativenumber, false)
+    h.eq(vim.wo[fwin].cursorline, false)
+    h.eq(vim.wo[fwin].cursorcolumn, false)
+    h.eq(vim.wo[fwin].list, false)
+    h.eq(vim.wo[fwin].signcolumn, "no")
+    h.eq(vim.wo[fwin].foldcolumn, "0")
+    vim.api.nvim_win_close(fwin, true)
+  end)
+
+  vim.cmd("stopinsert")
+  if vim.api.nvim_win_is_valid(code_win) then
+    vim.api.nvim_set_current_win(code_win)
+    for k, v in pairs(saved) do
+      vim.wo[code_win][k] = v
+    end
   end
   vim.api.nvim_buf_delete(buf, { force = true })
   config.setup()

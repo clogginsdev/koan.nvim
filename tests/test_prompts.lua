@@ -31,12 +31,46 @@ function T.messages_order_with_history_and_selection()
   h.eq(msgs[2].role, "user")
   h.eq(
     msgs[2].content,
-    "File: src/rateLimiter.ts\n```typescript\nfunction refill() {}\n```\nSelected lines 34-39:\n```\ntokens += elapsed\n```"
+    "File: src/rateLimiter.ts (typescript)\n"
+      .. "The user is asking about ONLY these selected lines 34-39:\n"
+      .. "```typescript\ntokens += elapsed\n```\n"
+      .. "The rest of the file is background, not the question's focus:\n"
+      .. "```typescript\nfunction refill() {}\n```"
   )
   h.eq(msgs[3], { role = "user", content = "first q" })
   h.eq(msgs[4], { role = "assistant", content = "first a" })
   h.eq(msgs[5].role, "user")
-  h.eq(msgs[5].content, prompts.mode_instruction("stuck", 2) .. "\n\nwhy does it jump?")
+  h.eq(
+    msgs[5].content,
+    prompts.mode_instruction("stuck", 2)
+      .. "\nThe question is about the selected lines 34-39 only.\n\nwhy does it jump?"
+  )
+end
+
+function T.selection_focuses_selected_lines_and_last_message()
+  local msgs = prompts.messages({
+    path = "lua/piwright/hints.lua",
+    filetype = "lua",
+    text = "local M = {}\nfunction M.new() return { level = 1 } end\nfunction M.next(h) end",
+    selection = { start_line = 5, end_line = 8, text = "function M.new() return { level = 1 } end" },
+    mode = "ask",
+    question = "what does this do?",
+  })
+
+  h.eq(#msgs, 3)
+  local ctx = msgs[2].content
+  h.ok(ctx:find("lua/piwright/hints.lua", 1, true), "path must be in file-context message")
+  h.ok(ctx:find("5-8", 1, true), "line range must be in file-context message")
+  h.ok(ctx:find("function M.new() return { level = 1 } end", 1, true), "selection text must be in file-context message")
+  local sel_pos = ctx:find("ONLY these selected lines 5-8", 1, true)
+  local bg_pos = ctx:find("background, not the question's focus", 1, true)
+  h.ok(sel_pos and bg_pos and sel_pos < bg_pos, "selection must lead before background file")
+
+  local last = msgs[3].content
+  h.ok(
+    last:find("The question is about the selected lines 5-8 only.\n\nwhat does this do?", 1, true),
+    "last message must state the question is about selected lines only"
+  )
 end
 
 function T.messages_without_selection_or_question()
@@ -52,6 +86,7 @@ function T.messages_without_selection_or_question()
   h.eq(msgs[1].role, "system")
   h.eq(msgs[2].content, "File: app.lua\n```lua\nlocal x = 1\n```")
   h.eq(msgs[3], { role = "user", content = prompts.mode_instruction("start") })
+  h.eq(msgs[3].content:find("selected lines", 1, true), nil)
 end
 
 function T.mode_instructions_cover_all_modes()
