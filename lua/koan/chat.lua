@@ -146,7 +146,7 @@ function M.history_messages(thread)
 end
 
 function M.checked_json(thread, messages, name, schema, callback)
-  local subq = require("koan.subq")
+  local provider = require("koan.provider")
   local guard = require("koan.guard")
   local opts = {
     response_format = {
@@ -160,7 +160,7 @@ function M.checked_json(thread, messages, name, schema, callback)
   }
 
   local function generate(_, on_text)
-    subq.complete(messages, opts, on_text)
+    provider.complete(messages, opts, on_text)
   end
 
   guard.run(generate, M.file_context(thread), function(err, text)
@@ -245,7 +245,7 @@ local function send_internal(thread, question, on_update, skip_user_turn, hidden
   local req_mode = thread.mode
   local req_level = thread.hints.level
   local messages = build_messages(thread, req_mode, question)
-  local subq = require("koan.subq")
+  local provider = require("koan.provider")
   local guard = require("koan.guard")
 
   thread._req_id = (thread._req_id or 0) + 1
@@ -255,7 +255,7 @@ local function send_internal(thread, question, on_update, skip_user_turn, hidden
   notify(on_update, thread)
 
   local function generate(_, on_text)
-    thread.handle = subq.stream(messages, {
+    thread.handle = provider.stream(messages, {
       on_reasoning = function()
         if req_id ~= thread._req_id then
           return

@@ -4,7 +4,7 @@ local config = require("koan.config")
 local decline = require("koan.decline")
 local guard = require("koan.guard")
 local history = require("koan.history")
-local subq = require("koan.subq")
+local provider = require("koan.provider")
 
 local T = {}
 
@@ -21,8 +21,8 @@ local function make_buf(name, lines, ft)
 end
 
 local function with_stubs(stubs, body)
-  local orig_stream = subq.stream
-  local orig_complete = subq.complete
+  local orig_stream = provider.stream
+  local orig_complete = provider.complete
   local orig_guard_run = guard.run
   local orig_history_path = history.path
   local tmp = vim.fn.tempname()
@@ -31,10 +31,10 @@ local function with_stubs(stubs, body)
     return tmp
   end
   if stubs.stream then
-    subq.stream = stubs.stream
+    provider.stream = stubs.stream
   end
   if stubs.complete then
-    subq.complete = stubs.complete
+    provider.complete = stubs.complete
   end
   if stubs.guard_run then
     guard.run = stubs.guard_run
@@ -42,8 +42,8 @@ local function with_stubs(stubs, body)
 
   local ok, err = pcall(body)
 
-  subq.stream = orig_stream
-  subq.complete = orig_complete
+  provider.stream = orig_stream
+  provider.complete = orig_complete
   guard.run = orig_guard_run
   history.path = orig_history_path
   config.setup()
@@ -144,6 +144,26 @@ function T.offline_error_sets_status_offline()
   end)
 
   thread.status = "idle"
+  vim.api.nvim_buf_delete(buf, { force = true })
+end
+
+function T.http_4xx_sets_status_error_not_offline()
+  local buf = make_buf(nil, { "local n = 0" }, "lua")
+  local thread = chat.new_thread(buf)
+
+  with_stubs({
+    stream = function(_, handlers)
+      handlers.on_error("HTTP 401: invalid API key")
+      return { stop = function() end }
+    end,
+    guard_run = passthrough_guard,
+  }, function()
+    chat.send(thread, "What is wrong here?", function() end)
+
+    h.eq(thread.status, "error")
+    h.eq(thread.error, "HTTP 401: invalid API key")
+  end)
+
   vim.api.nvim_buf_delete(buf, { force = true })
 end
 

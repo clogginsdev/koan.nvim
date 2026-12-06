@@ -1,4 +1,5 @@
 local h = require("helpers")
+local config = require("koan.config")
 local prompts = require("koan.prompts")
 local decline = require("koan.decline")
 
@@ -98,6 +99,34 @@ function T.mode_instructions_cover_all_modes()
   h.ok(prompts.mode_instruction("more_steps"):find("next 3 steps", 1, true))
   h.ok(prompts.mode_instruction("example"):find("official docs", 1, true))
   h.ok(prompts.mode_instruction("ask") ~= "")
+end
+
+function T.trims_file_context_from_end_when_over_max_context_tokens()
+  config.setup({ max_context_tokens = 200 })
+  local big_body = "HEAD_MARKER\n" .. string.rep("local line = 1234567890\n", 80) .. "TAIL_MARKER"
+  local msgs = prompts.messages({
+    path = "big.lua",
+    filetype = "lua",
+    text = big_body,
+    mode = "ask",
+    question = "Why does this fail?",
+  })
+
+  h.eq(#msgs, 3)
+  h.eq(msgs[1], { role = "system", content = prompts.system() })
+  h.eq(msgs[3].role, "user")
+  h.ok(msgs[3].content:find("Why does this fail?", 1, true) ~= nil)
+  h.ok(msgs[2].content:find("HEAD_MARKER", 1, true) ~= nil, "start of file context should be kept")
+  h.eq(msgs[2].content:find("TAIL_MARKER", 1, true), nil, "end of file context should be trimmed")
+  h.ok(vim.endswith(msgs[2].content, "…"), "trimmed context should end with ellipsis")
+
+  local total = 0
+  for _, m in ipairs(msgs) do
+    total = total + config.estimate_tokens(m.content)
+  end
+  h.ok(total <= 200, "trimmed messages must stay within max_context_tokens")
+
+  config.setup()
 end
 
 return T

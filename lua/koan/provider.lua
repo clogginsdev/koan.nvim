@@ -3,8 +3,22 @@ local sse = require("koan.sse")
 
 local M = {}
 
-local function missing_key_err()
-  return config.options.api_key_env .. " is not set"
+local MODEL_QUIRKS = {
+  { prefix = "subq-savant", no_temperature = true, reasoning_effort = true },
+}
+
+local ALLOWED_EFFORT = { low = true, high = true, max = true }
+
+local function model_quirks(model)
+  if type(model) ~= "string" then
+    return nil
+  end
+  for _, q in ipairs(MODEL_QUIRKS) do
+    if vim.startswith(model, q.prefix) then
+      return q
+    end
+  end
+  return nil
 end
 
 local function parse_http_response(stdout)
@@ -16,19 +30,50 @@ local function parse_http_response(stdout)
   return body, tonumber(code_str)
 end
 
-local function extract_error(decoded, status)
-  if type(decoded) == "table" then
-    if type(decoded.error) == "table" and decoded.error.message and decoded.error.message ~= vim.NIL then
-      return tostring(decoded.error.message)
-    end
-    if type(decoded.detail) == "table" and decoded.detail.message and decoded.detail.message ~= vim.NIL then
-      return tostring(decoded.detail.message)
-    end
-    if type(decoded.detail) == "string" and decoded.detail ~= "" then
-      return decoded.detail
+local function extract_message(decoded)
+  if type(decoded) ~= "table" then
+    return nil
+  end
+  if type(decoded.error) == "table" and decoded.error.message and decoded.error.message ~= vim.NIL then
+    return tostring(decoded.error.message)
+  end
+  if type(decoded.error) == "string" and decoded.error ~= "" then
+    return decoded.error
+  end
+  if type(decoded.detail) == "table" and decoded.detail.message and decoded.detail.message ~= vim.NIL then
+    return tostring(decoded.detail.message)
+  end
+  if type(decoded.detail) == "string" and decoded.detail ~= "" then
+    return decoded.detail
+  end
+  if type(decoded.message) == "string" and decoded.message ~= "" then
+    return decoded.message
+  end
+  return nil
+end
+
+function M.extract_error(decoded, status)
+  local msg = extract_message(decoded)
+  if status and msg then
+    return "HTTP " .. tostring(status) .. ": " .. msg
+  end
+  if status then
+    return "HTTP " .. tostring(status)
+  end
+  if msg then
+    return msg
+  end
+  return "HTTP error"
+end
+
+local function extract_content(decoded)
+  if type(decoded) == "table" and type(decoded.choices) == "table" and type(decoded.choices[1]) == "table" then
+    local msg = decoded.choices[1].message
+    if type(msg) == "table" and msg.content ~= nil and msg.content ~= vim.NIL then
+      return msg.content
     end
   end
-  return "HTTP " .. tostring(status or "error")
+  return nil
 end
 
 local function write_body_file(body)
@@ -43,16 +88,46 @@ local function remove_file(path)
   end
 end
 
+local function read_http_status(path)
+  if not path then
+    return nil
+  end
+  local f = io.open(path, "r")
+  if not f then
+    return nil
+  end
+  local status = nil
+  for line in f:lines() do
+    local code = line:match("^HTTP/%S+%s+(%d%d%d)")
+    if code then
+      status = tonumber(code)
+    end
+  end
+  f:close()
+  return status
+end
+
 function M.chat_body(messages, opts)
   opts = opts or {}
+  local p = config.options.provider
+  local model = p.model
   local body = {
-    model = config.options.model,
+    model = model,
     messages = messages,
     stream = opts.stream == true,
+    max_tokens = opts.max_tokens or p.max_tokens,
   }
-  local effort = config.options.reasoning_effort
-  if effort ~= nil and effort ~= "none" then
-    body.reasoning_effort = effort
+  local quirks = model_quirks(model)
+  if quirks then
+    if quirks.no_temperature then
+      body.temperature = nil
+    end
+    if quirks.reasoning_effort then
+      local effort = config.options.reasoning_effort
+      if ALLOWED_EFFORT[effort] then
+        body.reasoning_effort = effort
+      end
+    end
   end
   if opts.response_format ~= nil then
     body.response_format = opts.response_format
@@ -75,7 +150,11 @@ function M.decide_body(state, question_name, instructions, criteria)
 end
 
 function M.api_key()
-  local key = os.getenv(config.options.api_key_env)
+  local env_name = config.options.provider and config.options.provider.api_key_env
+  if type(env_name) ~= "string" or env_name == "" then
+    return nil
+  end
+  local key = os.getenv(env_name)
   if not key or key == "" then
     return nil
   end
@@ -83,12 +162,20 @@ function M.api_key()
 end
 
 function M.auth_config(key)
-  local token = key or M.api_key() or ""
+  local token = key
+  if token == nil then
+    token = M.api_key()
+  end
+  if not token or token == "" then
+    return nil
+  end
   return 'header = "Authorization: Bearer ' .. token .. '"\n'
 end
 
-function M.curl_args(method, path, body_path, stream)
+function M.curl_args(method, path, body_path, stream, has_auth, header_path)
+  local p = config.options.provider
   local timeout = tostring(config.options.timeout_seconds)
+  local base_url = (p.base_url or ""):gsub("/+$", "")
   local args = { "curl", "-sS" }
   if stream then
     args[#args + 1] = "-N"
@@ -103,15 +190,23 @@ function M.curl_args(method, path, body_path, stream)
   end
   args[#args + 1] = "-X"
   args[#args + 1] = method
-  args[#args + 1] = config.options.base_url .. path
+  args[#args + 1] = base_url .. path
   args[#args + 1] = "-H"
   args[#args + 1] = "Content-Type: application/json"
   if not stream then
     args[#args + 1] = "-w"
     args[#args + 1] = "\n%{http_code}"
+  elseif header_path then
+    args[#args + 1] = "-D"
+    args[#args + 1] = header_path
   end
-  args[#args + 1] = "-K"
-  args[#args + 1] = "-"
+  if has_auth == nil then
+    has_auth = M.api_key() ~= nil
+  end
+  if has_auth then
+    args[#args + 1] = "-K"
+    args[#args + 1] = "-"
+  end
   if body_path then
     args[#args + 1] = "--data-binary"
     args[#args + 1] = "@" .. body_path
@@ -120,18 +215,15 @@ function M.curl_args(method, path, body_path, stream)
 end
 
 local function request(method, path, body, callback)
-  local key = M.api_key()
-  if not key then
-    vim.schedule(function()
-      callback(missing_key_err())
-    end)
-    return
+  local auth = M.auth_config()
+  local body_path = body and write_body_file(body) or nil
+  local args = M.curl_args(method, path, body_path, false, auth ~= nil)
+  local sys_opts = { text = true }
+  if auth then
+    sys_opts.stdin = auth
   end
 
-  local body_path = body and write_body_file(body) or nil
-  local args = M.curl_args(method, path, body_path, false)
-
-  vim.system(args, { stdin = M.auth_config(key), text = true }, function(res)
+  vim.system(args, sys_opts, function(res)
     remove_file(body_path)
     vim.schedule(function()
       if res.code ~= 0 then
@@ -142,7 +234,7 @@ local function request(method, path, body, callback)
       local raw, status = parse_http_response(res.stdout)
       local ok, decoded = pcall(vim.json.decode, raw)
       if not status or status < 200 or status >= 300 then
-        callback(extract_error(ok and decoded or nil, status))
+        callback(M.extract_error(ok and decoded or nil, status))
         return
       end
 
@@ -162,12 +254,14 @@ function M.models(callback)
       callback(err)
       return
     end
+    if type(decoded.data) ~= "table" then
+      callback("bad models response")
+      return
+    end
     local ids = {}
-    if type(decoded.data) == "table" then
-      for _, item in ipairs(decoded.data) do
-        if type(item) == "table" and type(item.id) == "string" then
-          ids[#ids + 1] = item.id
-        end
+    for _, item in ipairs(decoded.data) do
+      if type(item) == "table" and type(item.id) == "string" then
+        ids[#ids + 1] = item.id
       end
     end
     callback(nil, ids)
@@ -185,14 +279,8 @@ function M.complete(messages, opts, callback)
       callback(err)
       return
     end
-    local content = nil
-    if type(decoded.choices) == "table" and type(decoded.choices[1]) == "table" then
-      local msg = decoded.choices[1].message
-      if type(msg) == "table" then
-        content = msg.content
-      end
-    end
-    if content == nil or content == vim.NIL then
+    local content = extract_content(decoded)
+    if content == nil then
       callback("empty reply")
       return
     end
@@ -245,20 +333,13 @@ end
 
 function M.stream(messages, handlers)
   handlers = handlers or {}
-  local key = M.api_key()
-  if not key then
-    vim.schedule(function()
-      if handlers.on_error then
-        handlers.on_error(missing_key_err())
-      end
-    end)
-    return { stop = function() end }
-  end
-
+  local auth = M.auth_config()
   local body_path = write_body_file(M.chat_body(messages, { stream = true }))
-  local args = M.curl_args("POST", "/chat/completions", body_path, true)
+  local header_path = vim.fn.tempname()
+  local args = M.curl_args("POST", "/chat/completions", body_path, true, auth ~= nil, header_path)
   local parser = sse.new()
   local saw_reasoning = false
+  local saw_content = false
   local full_text = ""
   local raw = ""
   local stopped = false
@@ -283,6 +364,7 @@ function M.stream(messages, handlers)
           end
         end
       elseif ev.kind == "content" then
+        saw_content = true
         full_text = full_text .. ev.text
         if handlers.on_content then
           handlers.on_content(ev.text)
@@ -301,8 +383,7 @@ function M.stream(messages, handlers)
     end
   end
 
-  job = vim.system(args, {
-    stdin = M.auth_config(key),
+  local sys_opts = {
     text = true,
     stdout = function(_, data)
       if stopped then
@@ -320,20 +401,56 @@ function M.stream(messages, handlers)
         end)
       end
     end,
-  }, function(res)
+  }
+  if auth then
+    sys_opts.stdin = auth
+  end
+
+  job = vim.system(args, sys_opts, function(res)
+    local status = read_http_status(header_path)
     remove_file(body_path)
+    remove_file(header_path)
     body_path = nil
+    header_path = nil
     vim.schedule(function()
       if stopped or finished then
         return
       end
       finished = true
-      if handlers.on_error then
-        local ok, decoded = pcall(vim.json.decode, raw)
-        if res.code ~= 0 then
+      if res.code ~= 0 then
+        if handlers.on_error then
           handlers.on_error("offline")
-        elseif ok and type(decoded) == "table" then
-          handlers.on_error(extract_error(decoded))
+        end
+        return
+      end
+
+      local ok, decoded = pcall(vim.json.decode, raw)
+      if status and (status < 200 or status >= 300) then
+        if handlers.on_error then
+          handlers.on_error(M.extract_error(ok and decoded or nil, status))
+        end
+        return
+      end
+
+      if not saw_content and ok and type(decoded) == "table" then
+        local content = extract_content(decoded)
+        if content ~= nil then
+          if handlers.on_done then
+            handlers.on_done(content)
+          end
+          return
+        end
+      end
+
+      if handlers.on_error then
+        if ok and type(decoded) == "table" then
+          if extract_message(decoded) then
+            handlers.on_error(M.extract_error(decoded, status))
+          elseif type(decoded.choices) == "table" then
+            handlers.on_error("empty reply")
+          else
+            handlers.on_error(M.extract_error(decoded, status))
+          end
         else
           handlers.on_error("stream ended early")
         end
@@ -351,37 +468,45 @@ function M.stream(messages, handlers)
         pcall(job.kill, job, "sigterm")
       end
       remove_file(body_path)
+      remove_file(header_path)
       body_path = nil
+      header_path = nil
     end,
   }
 end
 
-function M.check_models(callback)
-  if not M.api_key() then
-    vim.schedule(function()
-      callback(false, missing_key_err())
-    end)
-    return
+local function is_unsupported_models_err(err)
+  if err == "bad json" or err == "bad models response" then
+    return true
   end
+  if type(err) ~= "string" then
+    return false
+  end
+  local code = err:match("^HTTP (%d%d%d)")
+  return code == "404" or code == "405" or code == "501"
+end
 
+function M.check_models(callback)
   M.models(function(err, ids)
     if err then
-      if err == missing_key_err() then
-        callback(false, err)
+      if is_unsupported_models_err(err) then
+        callback(false, "/models not supported (" .. err .. ")", "warn")
+      elseif err == "offline" then
+        callback(false, "Can't reach provider: " .. err, "error")
       else
-        callback(false, "Can't reach SubQ: " .. err)
+        callback(false, err, "error")
       end
       return
     end
 
-    local wanted = config.options.model
+    local wanted = config.options.provider.model
     for _, id in ipairs(ids) do
       if id == wanted then
-        callback(true, wanted .. " is available")
+        callback(true, wanted .. " is available", "ok")
         return
       end
     end
-    callback(false, wanted .. " is not available for this API key")
+    callback(false, wanted .. " is not listed by provider", "warn")
   end)
 end
 

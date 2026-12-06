@@ -5,7 +5,7 @@ local config = require("koan.config")
 local health = require("koan.health")
 local koan = require("koan")
 local sidebar = require("koan.sidebar")
-local subq = require("koan.subq")
+local provider = require("koan.provider")
 
 local T = {}
 
@@ -220,7 +220,7 @@ end
 
 function T.conflict_detection_and_health_warn()
   local orig_health = vim.health
-  local orig_check_models = subq.check_models
+  local orig_check_models = provider.check_models
   local warns = {}
 
   vim.health = {
@@ -231,7 +231,7 @@ function T.conflict_detection_and_health_warn()
     end,
     error = function() end,
   }
-  subq.check_models = function(cb)
+  provider.check_models = function(cb)
     cb(true, "ok")
   end
 
@@ -263,7 +263,7 @@ function T.conflict_detection_and_health_warn()
   end)
 
   vim.health = orig_health
-  subq.check_models = orig_check_models
+  provider.check_models = orig_check_models
   koan.setup({ check_on_startup = false, keymaps = false })
   pcall(vim.keymap.del, "n", "<leader>pp")
   pcall(vim.keymap.del, "x", "<leader>pa")

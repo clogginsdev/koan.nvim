@@ -4,15 +4,15 @@ local coach_float = require("koan.coach_float")
 local history = require("koan.history")
 local koan = require("koan")
 local sidebar = require("koan.sidebar")
-local subq = require("koan.subq")
+local provider = require("koan.provider")
 
 local T = {}
 
 function T.setup_commands_toggle_and_keymaps()
-  local orig_stream = subq.stream
-  local orig_complete = subq.complete
-  local orig_decide = subq.decide
-  local orig_check_models = subq.check_models
+  local orig_stream = provider.stream
+  local orig_complete = provider.complete
+  local orig_decide = provider.decide
+  local orig_check_models = provider.check_models
   local orig_notify = vim.notify
   local orig_select = vim.ui.select
   local orig_history_path = history.path
@@ -27,19 +27,19 @@ function T.setup_commands_toggle_and_keymaps()
     end
   end
 
-  subq.stream = function(_, handlers)
+  provider.stream = function(_, handlers)
     if handlers and handlers.on_done then
       handlers.on_done("What do you expect here?")
     end
     return { stop = function() end }
   end
-  subq.complete = function(_, _, cb)
+  provider.complete = function(_, _, cb)
     cb(nil, '{"intro":"ok","notes":[],"good":"clean"}')
   end
-  subq.decide = function(_, _, _, _, cb)
+  provider.decide = function(_, _, _, _, cb)
     cb(nil, 0.0)
   end
-  subq.check_models = function(cb)
+  provider.check_models = function(cb)
     cb(true, "subq-savant-1.4 is available")
   end
   vim.notify = function() end
@@ -101,10 +101,10 @@ function T.setup_commands_toggle_and_keymaps()
   coach_float.close()
   sidebar.close()
   chat.current = nil
-  subq.stream = orig_stream
-  subq.complete = orig_complete
-  subq.decide = orig_decide
-  subq.check_models = orig_check_models
+  provider.stream = orig_stream
+  provider.complete = orig_complete
+  provider.decide = orig_decide
+  provider.check_models = orig_check_models
   vim.notify = orig_notify
   vim.ui.select = orig_select
   history.path = orig_history_path
@@ -118,12 +118,12 @@ end
 function T.coach_flow_on_save()
   local config = require("koan.config")
   local coach = require("koan.coach")
-  local orig_complete = subq.complete
-  local orig_decide = subq.decide
+  local orig_complete = provider.complete
+  local orig_decide = provider.decide
   local orig_notify = vim.notify
   local solved = false
 
-  subq.complete = function(_, opts, cb)
+  provider.complete = function(_, opts, cb)
     local name = opts.response_format.json_schema.name
     if name == "koan_coach" then
       local issues = {}
@@ -138,7 +138,7 @@ function T.coach_flow_on_save()
       cb(nil, vim.json.encode({ solved = solved, still_off = "same check", expected = "a different branch" }))
     end
   end
-  subq.decide = function(_, _, _, _, cb)
+  provider.decide = function(_, _, _, _, cb)
     cb(nil, 0.0)
   end
   vim.notify = function() end
@@ -194,8 +194,8 @@ function T.coach_flow_on_save()
     h.ok(coach.summary(buf):find("L3 stale", 1, true), "summary mentions stale line")
   end)
 
-  subq.complete = orig_complete
-  subq.decide = orig_decide
+  provider.complete = orig_complete
+  provider.decide = orig_decide
   vim.notify = orig_notify
   if not ok then
     error(err)

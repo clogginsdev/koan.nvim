@@ -1,6 +1,6 @@
 local config = require("koan.config")
 local koan = require("koan")
-local subq = require("koan.subq")
+local provider = require("koan.provider")
 
 local M = {}
 
@@ -14,11 +14,13 @@ function M.check()
     vim.health.error("curl is not installed")
   end
 
-  local env_name = config.options.api_key_env or "SUBQ_API_KEY"
-  if subq.api_key() then
+  local env_name = config.options.provider and config.options.provider.api_key_env
+  if provider.api_key() then
     vim.health.ok(env_name .. " is set")
+  elseif type(env_name) == "string" and env_name ~= "" then
+    vim.health.warn(env_name .. " is not set (optional for local providers)")
   else
-    vim.health.error(env_name .. " is not set")
+    vim.health.warn("no API key configured (optional for local providers)")
   end
 
   if vim.fn.has("nvim-0.10") == 1 then
@@ -43,10 +45,12 @@ function M.check()
   local done = false
   local ok_model = false
   local message = nil
+  local level = nil
 
-  subq.check_models(function(ok, msg)
+  provider.check_models(function(ok, msg, lvl)
     ok_model = ok
     message = msg
+    level = lvl
     done = true
   end)
 
@@ -56,9 +60,11 @@ function M.check()
   end, 20)
 
   if not finished then
-    vim.health.error("timed out checking " .. (config.options.model or "model"))
+    vim.health.error("timed out checking " .. (config.options.provider.model or "model"))
   elseif ok_model then
     vim.health.ok(message)
+  elseif level == "warn" then
+    vim.health.warn(message or "model check warning")
   else
     vim.health.error(message or "model check failed")
   end

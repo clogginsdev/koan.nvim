@@ -9,7 +9,7 @@ local picker = require("koan.picker")
 local review = require("koan.review")
 local sidebar = require("koan.sidebar")
 local status = require("koan.status")
-local subq = require("koan.subq")
+local provider = require("koan.provider")
 
 local M = {}
 
@@ -326,9 +326,10 @@ function M.setup(opts)
   coach.attach(vim.api.nvim_get_current_buf())
 
   if config.options.check_on_startup ~= false then
-    subq.check_models(function(ok, msg)
+    provider.check_models(function(ok, msg, level)
       if not ok then
-        vim.notify("koan: " .. msg, vim.log.levels.ERROR)
+        local lvl = level == "warn" and vim.log.levels.WARN or vim.log.levels.ERROR
+        vim.notify("koan: " .. msg, lvl)
       end
     end)
   end

@@ -1,15 +1,33 @@
 local h = require("helpers")
 local config = require("koan.config")
 local guard = require("koan.guard")
-local subq = require("koan.subq")
+local provider = require("koan.provider")
 
 local T = {}
 
 local function with_decide(fn, body)
-  local orig = subq.decide
-  subq.decide = fn
+  local orig = provider.decide
+  provider.decide = fn
   local ok, err = pcall(body)
-  subq.decide = orig
+  provider.decide = orig
+  config.setup()
+  if not ok then
+    error(err)
+  end
+end
+
+local function with_stubs(stubs, body)
+  local orig_decide = provider.decide
+  local orig_complete = provider.complete
+  if stubs.decide then
+    provider.decide = stubs.decide
+  end
+  if stubs.complete then
+    provider.complete = stubs.complete
+  end
+  local ok, err = pcall(body)
+  provider.decide = orig_decide
+  provider.complete = orig_complete
   config.setup()
   if not ok then
     error(err)
@@ -161,6 +179,89 @@ function T.clamp_fence_is_blocked_even_when_snap_scores_low()
     end)
     h.eq(run_err, "bad decision")
     h.eq(run_text, nil)
+  end)
+end
+
+function T.non_subq_routes_to_yes_no_complete_and_blocks_on_error_or_garbage()
+  config.setup({
+    provider = {
+      base_url = "https://api.openai.com/v1",
+      model = "gpt-4o-mini",
+      api_key_env = "OPENAI_API_KEY",
+    },
+    guard = { enabled = true, threshold = 0.5, max_regenerations = 1 },
+  })
+
+  local decide_calls = 0
+  local complete_calls = 0
+  local captured_msgs = nil
+  local next_err, next_answer = nil, "no"
+
+  with_stubs({
+    decide = function()
+      decide_calls = decide_calls + 1
+    end,
+    complete = function(msgs, _, cb)
+      complete_calls = complete_calls + 1
+      captured_msgs = msgs
+      cb(next_err, next_answer)
+    end,
+  }, function()
+    local got_err, got_text
+    guard.run(function(_, on_text)
+      on_text(nil, ACCEPT_QUESTION)
+    end, "file ctx", function(err, text)
+      got_err, got_text = err, text
+    end)
+    h.eq(decide_calls, 0)
+    h.eq(complete_calls, 1)
+    h.ok(captured_msgs[1].content:find(guard.INSTRUCTIONS, 1, true) ~= nil)
+    h.eq(got_err, nil)
+    h.eq(got_text, ACCEPT_QUESTION)
+
+    next_err, next_answer = nil, "Yes."
+    got_err, got_text = nil, nil
+    guard.run(function(_, on_text)
+      on_text(nil, ACCEPT_QUESTION)
+    end, "file ctx", function(err, text)
+      got_err, got_text = err, text
+    end)
+    h.eq(got_err, nil)
+    h.eq(got_text, guard.HOLD_BACK)
+
+    next_err, next_answer = "HTTP 500: upstream error", nil
+    got_err, got_text = nil, nil
+    guard.run(function(_, on_text)
+      on_text(nil, "unchecked reply")
+    end, "file ctx", function(err, text)
+      got_err, got_text = err, text
+    end)
+    h.eq(got_err, nil)
+    h.eq(got_text, guard.HOLD_BACK)
+
+    for _, garbage in ipairs({ "maybe", "yes or no", "not sure", "" }) do
+      next_err, next_answer = nil, garbage
+      got_err, got_text = nil, nil
+      guard.run(function(_, on_text)
+        on_text(nil, "unchecked reply")
+      end, "file ctx", function(err, text)
+        got_err, got_text = err, text
+      end)
+      h.eq(got_err, nil)
+      h.eq(got_text, guard.HOLD_BACK)
+    end
+
+    local before = complete_calls
+    got_err, got_text = nil, nil
+    guard.run(function(_, on_text)
+      on_text(nil, CLAMP_FENCE)
+    end, "file ctx", function(err, text)
+      got_err, got_text = err, text
+    end)
+    h.eq(complete_calls, before, "looks_like_code must short-circuit non-SubQ guard")
+    h.eq(decide_calls, 0)
+    h.eq(got_err, nil)
+    h.eq(got_text, guard.HOLD_BACK)
   end)
 end
 

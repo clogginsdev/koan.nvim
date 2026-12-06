@@ -5,7 +5,7 @@ local history = require("koan.history")
 local quickfix = require("koan.quickfix")
 local review = require("koan.review")
 local sidebar = require("koan.sidebar")
-local subq = require("koan.subq")
+local provider = require("koan.provider")
 
 local T = {}
 
@@ -67,14 +67,14 @@ function T.run_populates_thread_quickfix_and_retry()
   local buf = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "local x = 1", "return x" })
 
-  local orig_complete = subq.complete
+  local orig_complete = provider.complete
   local orig_history_path = history.path
   local tmp_history = vim.fn.tempname()
   history.path = function()
     return tmp_history
   end
   local calls = 0
-  subq.complete = function(_, _, cb)
+  provider.complete = function(_, _, cb)
     calls = calls + 1
     cb(
       nil,
@@ -115,7 +115,7 @@ function T.run_populates_thread_quickfix_and_retry()
     h.eq(calls, 2)
   end)
 
-  subq.complete = orig_complete
+  provider.complete = orig_complete
   history.path = orig_history_path
   pcall(os.remove, tmp_history)
   sidebar.close()

@@ -8,11 +8,15 @@ function T.defaults()
   h.eq(opts.sidebar, { position = "right", width = 0.33 })
   h.eq(opts.border, "none")
   h.eq(opts.float_title, "padded")
-  h.eq(opts.model, "subq-savant-1.4")
+  h.eq(opts.provider, {
+    base_url = "https://api.subq.ai/v1",
+    model = "subq-savant-1.4",
+    api_key_env = "SUBQ_API_KEY",
+    max_tokens = 4096,
+  })
   h.eq(opts.model_name, "SubQ Savant")
   h.eq(opts.guard_model, "subq-snap-1.2")
-  h.eq(opts.base_url, "https://api.subq.ai/v1")
-  h.eq(opts.api_key_env, "SUBQ_API_KEY")
+  h.eq(opts.max_context_tokens, nil)
   h.eq(opts.reasoning_effort, nil)
   h.eq(opts.timeout_seconds, 30)
   h.eq(opts.retry_seconds, 20)
@@ -33,6 +37,71 @@ function T.defaults()
     ask_sidebar = "A",
   })
   h.eq(opts.user_name, nil)
+end
+
+function T.top_level_provider_fields_fold_into_provider()
+  local opts = config.setup({
+    model = "gpt-4o-mini",
+    base_url = "https://api.openai.com/v1",
+    api_key_env = "OPENAI_API_KEY",
+  })
+  h.eq(opts.provider, {
+    base_url = "https://api.openai.com/v1",
+    model = "gpt-4o-mini",
+    api_key_env = "OPENAI_API_KEY",
+    max_tokens = 4096,
+  })
+  h.eq(opts.model, nil)
+  h.eq(opts.base_url, nil)
+  h.eq(opts.api_key_env, nil)
+  h.eq(config.defaults.provider.model, "subq-savant-1.4", "defaults must not be mutated")
+
+  local mixed = config.setup({
+    model = "old-model",
+    base_url = "https://old.example/v1",
+    provider = { model = "new-model" },
+  })
+  h.eq(mixed.provider.model, "new-model")
+  h.eq(mixed.provider.base_url, "https://old.example/v1")
+  config.setup()
+end
+
+function T.is_subq_max_context_and_estimate_tokens()
+  config.setup()
+  h.eq(config.is_subq(), true)
+  h.eq(config.max_context_tokens(), 4000000)
+
+  config.setup({ provider = { model = "subq-savant-2.0" } })
+  h.eq(config.is_subq(), true)
+  h.eq(config.max_context_tokens(), 4000000)
+
+  config.setup({
+    provider = {
+      base_url = "https://api.openai.com/v1",
+      model = "gpt-4o-mini",
+      api_key_env = "OPENAI_API_KEY",
+    },
+  })
+  h.eq(config.is_subq(), false)
+  h.eq(config.max_context_tokens(), 128000)
+
+  config.setup({
+    provider = {
+      base_url = "http://127.0.0.1:11434/v1",
+      model = "qwen2.5-coder:7b",
+      api_key_env = "",
+    },
+    max_context_tokens = 32000,
+  })
+  h.eq(config.is_subq(), false)
+  h.eq(config.max_context_tokens(), 32000)
+
+  h.eq(config.estimate_tokens(""), 0)
+  h.eq(config.estimate_tokens("a"), 1)
+  h.eq(config.estimate_tokens("abcd"), 1)
+  h.eq(config.estimate_tokens("abcde"), 2)
+  h.eq(config.estimate_tokens(string.rep("x", 100)), 25)
+  config.setup()
 end
 
 function T.keymaps_merge_and_boolean_compat()

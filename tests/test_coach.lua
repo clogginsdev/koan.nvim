@@ -395,11 +395,11 @@ function T.coach_hint_sets_scope_and_hidden_prompt()
   local chat = require("koan.chat")
   local history = require("koan.history")
   local sidebar = require("koan.sidebar")
-  local subq = require("koan.subq")
+  local provider = require("koan.provider")
 
   local buf = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "local a = 1", "if tokens > count then" })
-  local orig_stream = subq.stream
+  local orig_stream = provider.stream
   local orig_history_path = history.path
   local tmp_history = vim.fn.tempname()
   history.path = function()
@@ -408,7 +408,7 @@ function T.coach_hint_sets_scope_and_hidden_prompt()
   config.setup({ guard = { enabled = false } })
 
   local sent_messages = nil
-  subq.stream = function(messages, handlers)
+  provider.stream = function(messages, handlers)
     sent_messages = messages
     handlers.on_done("Trace tokens = 1 and count = 1.")
     return { stop = function() end }
@@ -437,7 +437,7 @@ function T.coach_hint_sets_scope_and_hidden_prompt()
     h.ok(sent_messages[#sent_messages].content:find("Something seems off on line 2", 1, true))
   end)
 
-  subq.stream = orig_stream
+  provider.stream = orig_stream
   history.path = orig_history_path
   pcall(os.remove, tmp_history)
   sidebar.close()
@@ -450,14 +450,14 @@ function T.coach_hint_sets_scope_and_hidden_prompt()
 end
 
 function T.solve_still_off_opens_float_before_rendering_why_hint()
-  local subq = require("koan.subq")
+  local provider = require("koan.provider")
   local buf = vim.api.nvim_create_buf(false, true)
   reset_state(buf)
-  local orig_complete = subq.complete
+  local orig_complete = provider.complete
   local orig_notify = vim.notify
   vim.notify = function() end
   config.setup({ guard = { enabled = false } })
-  subq.complete = function(_, _, cb)
+  provider.complete = function(_, _, cb)
     cb(nil, vim.json.encode({ solved = false, still_off = "still swapped", expected = "allow equality" }))
   end
 
@@ -492,7 +492,7 @@ function T.solve_still_off_opens_float_before_rendering_why_hint()
     h.eq(joined:find("<leader>pw why", 1, true), nil, "why hint must not appear while float has focus")
   end)
 
-  subq.complete = orig_complete
+  provider.complete = orig_complete
   vim.notify = orig_notify
   coach_float.close()
   reset_state(buf)

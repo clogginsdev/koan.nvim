@@ -10,6 +10,7 @@ M.CRITERIA = {
 }
 
 local HOLD_BACK = "I started to write code for you there, so I held it back. Try <leader>pn for the next hint."
+M.HOLD_BACK = HOLD_BACK
 
 function M.looks_like_code(text)
   if type(text) ~= "string" then
@@ -37,6 +38,42 @@ function M.state(reply, file_context)
   return "User's file:\n" .. (file_context or "") .. "\n\nCoach reply:\n" .. (reply or "")
 end
 
+local function parse_yes_no(text)
+  if type(text) ~= "string" then
+    return nil
+  end
+  local s = vim.trim(text):lower():gsub("^[%s%*`\"']+", "")
+  if s:match("^yes[%p%s]*$") then
+    return true
+  end
+  if s:match("^no[%p%s]*$") then
+    return false
+  end
+  if s:match("^yes[,.:!%s]") and not s:match("%f[%w_]no%f[^%w_]") then
+    return true
+  end
+  if s:match("^no[,.:!%s]") and not s:match("%f[%w_]yes%f[^%w_]") then
+    return false
+  end
+  return nil
+end
+
+local function yes_no_messages(reply, file_context)
+  return {
+    {
+      role = "system",
+      content = M.INSTRUCTIONS
+        .. "\nYes: " .. M.CRITERIA["true"]
+        .. "\nNo: " .. M.CRITERIA["false"]
+        .. "\nReply with a single word: yes or no.",
+    },
+    {
+      role = "user",
+      content = M.state(reply, file_context),
+    },
+  }
+end
+
 function M.check(reply, file_context, callback)
   if not config.options.guard.enabled then
     callback(nil, false)
@@ -48,13 +85,29 @@ function M.check(reply, file_context, callback)
     return
   end
 
-  local subq = require("koan.subq")
-  subq.decide(M.state(reply, file_context), M.QUESTION, M.INSTRUCTIONS, M.CRITERIA, function(err, probability)
+  local provider = require("koan.provider")
+  if config.is_subq() then
+    provider.decide(M.state(reply, file_context), M.QUESTION, M.INSTRUCTIONS, M.CRITERIA, function(err, probability)
+      if err then
+        callback(err)
+        return
+      end
+      callback(nil, probability >= config.options.guard.threshold)
+    end)
+    return
+  end
+
+  provider.complete(yes_no_messages(reply, file_context), { max_tokens = 32 }, function(err, answer)
     if err then
       callback(err)
       return
     end
-    callback(nil, probability >= config.options.guard.threshold)
+    local parsed = parse_yes_no(answer)
+    if parsed == nil then
+      callback("unparseable guard reply")
+      return
+    end
+    callback(nil, parsed)
   end)
 end
 
@@ -70,7 +123,11 @@ function M.run(generate, file_context, callback)
 
       M.check(text, file_context, function(check_err, is_code)
         if check_err then
-          callback(check_err)
+          if config.is_subq() then
+            callback(check_err)
+          else
+            callback(nil, HOLD_BACK)
+          end
           return
         end
 

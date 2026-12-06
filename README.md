@@ -6,7 +6,7 @@ Koan is a Neovim coding coach that helps you think through your code without wri
 
 - Neovim 0.10+ (0.11+ recommended)
 - `curl`
-- `SUBQ_API_KEY` set in your environment with access to SubQ Savant
+- An OpenAI-compatible chat-completions provider (defaults to SubQ Savant with `SUBQ_API_KEY`; local providers like Ollama need no key)
 
 ## Install
 
@@ -30,11 +30,15 @@ require("koan").setup({
   sidebar = { position = "right", width = 0.33 },
   border = "none",
   float_title = "padded",
-  model = "subq-savant-1.4",
+  provider = {
+    base_url = "https://api.subq.ai/v1",
+    model = "subq-savant-1.4",
+    api_key_env = "SUBQ_API_KEY",
+    max_tokens = 4096,
+  },
   model_name = "SubQ Savant",
   guard_model = "subq-snap-1.2",
-  base_url = "https://api.subq.ai/v1",
-  api_key_env = "SUBQ_API_KEY",
+  max_context_tokens = nil,
   reasoning_effort = nil,
   timeout_seconds = 30,
   retry_seconds = 20,
@@ -56,6 +60,64 @@ require("koan").setup({
   },
   check_on_startup = true,
   user_name = nil,
+})
+```
+
+`max_context_tokens` defaults to `4,000,000` for models starting with `subq-savant` and `128,000` for other models. Context size is estimated as rough `chars/4` (`math.floor((#text + 3) / 4)`), and when a request exceeds the limit, Koan trims the file-context message from the end while keeping the system prompt and your question intact.
+
+## Providers
+
+Koan works with any OpenAI-compatible `/chat/completions` endpoint. If `api_key_env` is unset or empty, no `Authorization` header is sent.
+
+SubQ (default):
+
+```lua
+require("koan").setup({
+  provider = {
+    base_url = "https://api.subq.ai/v1",
+    model = "subq-savant-1.4",
+    api_key_env = "SUBQ_API_KEY",
+  },
+  model_name = "SubQ Savant",
+})
+```
+
+OpenAI:
+
+```lua
+require("koan").setup({
+  provider = {
+    base_url = "https://api.openai.com/v1",
+    model = "gpt-4o-mini",
+    api_key_env = "OPENAI_API_KEY",
+  },
+  model_name = "GPT-4o mini",
+})
+```
+
+OpenRouter:
+
+```lua
+require("koan").setup({
+  provider = {
+    base_url = "https://openrouter.ai/api/v1",
+    model = "openai/gpt-4o-mini",
+    api_key_env = "OPENROUTER_API_KEY",
+  },
+  model_name = "OpenRouter",
+})
+```
+
+Ollama (local, no API key):
+
+```lua
+require("koan").setup({
+  provider = {
+    base_url = "http://127.0.0.1:11434/v1",
+    model = "qwen2.5-coder:7b",
+    api_key_env = "",
+  },
+  model_name = "Ollama",
 })
 ```
 
@@ -92,7 +154,7 @@ Single-letter shortcuts (`q`, `r`, `s`, `n`, `d`, `1`, `2`, `3`) and `<C-o>` in 
 
 ## Health check
 
-Run `:checkhealth koan` to verify `curl`, `SUBQ_API_KEY`, Neovim version, keymap conflicts, and access to the configured model.
+Run `:checkhealth koan` to verify `curl`, API key configuration (warned if missing, since local providers do not need one), Neovim version, keymap conflicts, and `GET {base_url}/models` for the configured model (warned if unlisted or unsupported).
 
 ## How it stays code-free
 
@@ -100,19 +162,19 @@ Every request sends system instructions forbidding code or fixes for your file, 
 
 > I won't write it for you. It sticks much better when the code is yours, and you're close.
 
-Before any model reply is displayed, Koan checks it with SubQ Snap (`guard_model`). If Snap detects code meant for your file, Koan regenerates the answer up to `guard.max_regenerations` times and holds the reply back if it still contains code.
+Before any model reply is displayed, Koan runs a no-code guard. On SubQ (`api.subq.ai`), it uses SubQ Snap (`guard_model`); on all other providers, it makes a short yes/no check with the same configured model. If the guard detects code meant for your file, Koan regenerates the answer up to `guard.max_regenerations` times and holds the reply back if it still contains code (or if the non-SubQ guard call fails or cannot be parsed).
 
 Because of this check, a reply shows up once it is complete and checked. While it arrives, the sidebar winbar shows a spinner with "thinking" or "streaming".
 
 ## Layout
 
 - `lua/koan/init.lua` — setup, `:Koan` command, keymaps, autocmds, startup check, and status export.
-- `lua/koan/config.lua` — default options and `setup()` merge.
+- `lua/koan/config.lua` — default options, provider helpers, and `setup()` merge.
 - `lua/koan/highlights.lua` — highlight group definitions (`default = true`).
-- `lua/koan/subq.lua` — HTTP adapter for SubQ chat, structured JSON, models, and Snap decisions.
+- `lua/koan/provider.lua` — HTTP adapter for OpenAI-compatible chat completions, structured JSON, models, and SubQ Snap decisions.
 - `lua/koan/sse.lua` — pure server-sent-events parser for streaming replies.
-- `lua/koan/prompts.lua` — system prompt and cache-friendly message list builder.
-- `lua/koan/guard.lua` — SubQ Snap no-code guardrail and regeneration loop.
+- `lua/koan/prompts.lua` — system prompt, context trimming, and cache-friendly message list builder.
+- `lua/koan/guard.lua` — no-code guardrail (SubQ Snap or yes/no model check) and regeneration loop.
 - `lua/koan/decline.lua` — detects code-writing requests and formats the decline reply.
 - `lua/koan/hints.lua` — hint level progression state (question, concept, where to look).
 - `lua/koan/steps.lua` — getting-started step list state.

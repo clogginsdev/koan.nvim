@@ -1,3 +1,4 @@
+local config = require("koan.config")
 local decline = require("koan.decline")
 
 local M = {}
@@ -7,6 +8,41 @@ local STUCK_LEVELS = {
   [2] = "Hint level 2/3 (concept): explain the underlying concept without naming the exact fix. Give only this level.",
   [3] = "Hint level 3/3 (where to look): point to the specific place in the code to examine without writing any code. Give only this level.",
 }
+
+local function trim_end(text, max_bytes)
+  if max_bytes <= 0 then
+    return ""
+  end
+  local ellipsis = "…"
+  if max_bytes <= #ellipsis then
+    return ellipsis
+  end
+  local keep = max_bytes - #ellipsis
+  while keep > 0 do
+    local next_byte = text:byte(keep + 1)
+    if not next_byte or next_byte < 128 or next_byte >= 192 then
+      break
+    end
+    keep = keep - 1
+  end
+  return text:sub(1, keep) .. ellipsis
+end
+
+local function trim_file_context(list)
+  local limit = config.max_context_tokens()
+  local total = 0
+  for _, msg in ipairs(list) do
+    total = total + config.estimate_tokens(msg.content)
+  end
+  if total <= limit then
+    return
+  end
+
+  local file_msg = list[2]
+  local other_tokens = total - config.estimate_tokens(file_msg.content)
+  local budget_tokens = math.max(0, limit - other_tokens)
+  file_msg.content = trim_end(file_msg.content, budget_tokens * 4)
+end
 
 function M.system()
   return table.concat({
@@ -81,6 +117,7 @@ function M.messages(ctx)
   end
 
   list[#list + 1] = { role = "user", content = last_content }
+  trim_file_context(list)
   return list
 end
 
