@@ -1,10 +1,10 @@
 local h = require("helpers")
-local chat = require("piwright.chat")
-local coach_float = require("piwright.coach_float")
-local history = require("piwright.history")
-local piwright = require("piwright")
-local sidebar = require("piwright.sidebar")
-local subq = require("piwright.subq")
+local chat = require("koan.chat")
+local coach_float = require("koan.coach_float")
+local history = require("koan.history")
+local koan = require("koan")
+local sidebar = require("koan.sidebar")
+local subq = require("koan.subq")
 
 local T = {}
 
@@ -48,31 +48,31 @@ function T.setup_commands_toggle_and_keymaps()
     vim.cmd.edit(vim.fn.tempname() .. ".lua")
     vim.api.nvim_buf_set_lines(0, 0, -1, false, { "local a = 1", "return a" })
 
-    piwright.setup({ check_on_startup = false })
+    koan.setup({ check_on_startup = false })
 
     local before = #vim.api.nvim_list_wins()
-    vim.cmd("Piwright toggle")
+    vim.cmd("Koan toggle")
     local opened = #vim.api.nvim_list_wins()
     h.ok(opened > before, "toggle should open sidebar windows")
 
-    vim.cmd("Piwright toggle")
+    vim.cmd("Koan toggle")
     local closed = #vim.api.nvim_list_wins()
     h.eq(closed, before, "second toggle should close sidebar windows")
 
     local code_win = vim.api.nvim_get_current_win()
     local subcommands = {
       "next", "back", "why", "solved", "dismiss", "stop", "retry", "history",
-      "pick", "review", "example", "1,2Piwright ask_sidebar", "1,2Piwright ask",
+      "pick", "review", "example", "1,2Koan ask_sidebar", "1,2Koan ask",
     }
     for _, sub in ipairs(subcommands) do
       vim.api.nvim_set_current_win(code_win)
       vim.cmd("stopinsert")
-      local cmd = sub:find("Piwright", 1, true) and sub or ("Piwright " .. sub)
+      local cmd = sub:find("Koan", 1, true) and sub or ("Koan " .. sub)
       local cmd_ok, cmd_err = pcall(vim.cmd, cmd)
       h.ok(cmd_ok, cmd .. " failed: " .. tostring(cmd_err))
     end
     vim.cmd("stopinsert")
-    require("piwright.ask").open(false)
+    require("koan.ask").open(false)
 
     local normal_keys = {
       "<leader>pp",
@@ -95,7 +95,7 @@ function T.setup_commands_toggle_and_keymaps()
       h.ok(type(mapped) == "table" and next(mapped) ~= nil, "missing visual keymap " .. lhs)
     end
 
-    h.eq(type(piwright.status()), "string")
+    h.eq(type(koan.status()), "string")
   end)
 
   coach_float.close()
@@ -116,8 +116,8 @@ function T.setup_commands_toggle_and_keymaps()
 end
 
 function T.coach_flow_on_save()
-  local config = require("piwright.config")
-  local coach = require("piwright.coach")
+  local config = require("koan.config")
+  local coach = require("koan.coach")
   local orig_complete = subq.complete
   local orig_decide = subq.decide
   local orig_notify = vim.notify
@@ -125,7 +125,7 @@ function T.coach_flow_on_save()
 
   subq.complete = function(_, opts, cb)
     local name = opts.response_format.json_schema.name
-    if name == "piwright_coach" then
+    if name == "koan_coach" then
       local issues = {}
       for line = 1, 5 do
         issues[#issues + 1] = {
@@ -144,7 +144,7 @@ function T.coach_flow_on_save()
   vim.notify = function() end
 
   local ok, err = pcall(function()
-    piwright.setup({ check_on_startup = false })
+    koan.setup({ check_on_startup = false })
     config.options.review.every_nth_save = 2
     local path = vim.fn.tempname() .. ".lua"
     vim.cmd.edit(path)
@@ -167,21 +167,21 @@ function T.coach_flow_on_save()
     h.eq(#vim.fn.getqflist(), 5, "all 5 in quickfix")
 
     vim.api.nvim_win_set_cursor(0, { 2, 0 })
-    vim.cmd("Piwright dismiss")
+    vim.cmd("Koan dismiss")
     h.eq(#coach.buffers[buf].items, 4)
     vim.cmd("silent write")
     vim.cmd("silent write")
     h.eq(#coach.buffers[buf].items, 4, "dismissed issue is not flagged again")
 
     vim.api.nvim_win_set_cursor(0, { 1, 0 })
-    vim.cmd("Piwright why")
-    require("piwright.coach_float").close()
-    vim.cmd("Piwright solved")
-    require("piwright.coach_float").close()
+    vim.cmd("Koan why")
+    require("koan.coach_float").close()
+    vim.cmd("Koan solved")
+    require("koan.coach_float").close()
     h.eq(coach.item_at_cursor().status, "still_off")
 
     solved = true
-    vim.cmd("Piwright solved")
+    vim.cmd("Koan solved")
     vim.wait(1700, function()
       return #coach.buffers[buf].items == 3
     end)

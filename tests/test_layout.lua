@@ -1,5 +1,5 @@
 local h = require("helpers")
-local layout = require("piwright.layout")
+local layout = require("koan.layout")
 
 local T = {}
 
@@ -32,10 +32,10 @@ function T.truncate_cuts_to_display_width_with_ellipsis()
 end
 
 function T.title_row_pads_left_and_right_to_width()
-  local row, rcol = layout.title_row("Ask about L34–39", "piwright", 60)
+  local row, rcol = layout.title_row("Ask about L34–39", "koan", 60)
   h.eq(vim.fn.strdisplaywidth(row), 60)
   h.ok(vim.startswith(row, " Ask about L34–39"))
-  h.eq(row:sub(rcol + 1), "piwright ")
+  h.eq(row:sub(rcol + 1), "koan ")
 
   local crow, crcol = layout.title_row("Something seems off", "L43 · SubQ Savant", 56)
   h.eq(vim.fn.strdisplaywidth(crow), 56)
@@ -44,7 +44,7 @@ function T.title_row_pads_left_and_right_to_width()
 end
 
 function T.place_below_flips_above_and_avoids_selection_and_statusline()
-  local config = require("piwright.config")
+  local config = require("koan.config")
   config.setup({ border = "none" })
   local buf = vim.api.nvim_create_buf(false, true)
   local lines = {}

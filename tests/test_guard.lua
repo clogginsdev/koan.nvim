@@ -1,7 +1,7 @@
 local h = require("helpers")
-local config = require("piwright.config")
-local guard = require("piwright.guard")
-local subq = require("piwright.subq")
+local config = require("koan.config")
+local guard = require("koan.guard")
+local subq = require("koan.subq")
 
 local T = {}
 

@@ -1,5 +1,5 @@
-local chat = require("piwright.chat")
-local sidebar = require("piwright.sidebar")
+local chat = require("koan.chat")
+local sidebar = require("koan.sidebar")
 
 local M = {}
 
@@ -12,7 +12,7 @@ function M.get()
     return "π offline · r retry"
   end
 
-  local ok_ask, ask = pcall(require, "piwright.ask")
+  local ok_ask, ask = pcall(require, "koan.ask")
   if ok_ask and type(ask) == "table" and type(ask.active) == "function" then
     local active = ask.active()
     if active then
@@ -49,7 +49,7 @@ function M.get()
     end
   end
 
-  local ok_coach, coach = pcall(require, "piwright.coach")
+  local ok_coach, coach = pcall(require, "koan.coach")
   if ok_coach and type(coach) == "table" and type(coach.summary) == "function" then
     local win = sidebar.code_win()
     local code_buf = (win and vim.api.nvim_win_is_valid(win)) and vim.api.nvim_win_get_buf(win)

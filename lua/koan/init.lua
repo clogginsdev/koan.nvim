@@ -1,15 +1,15 @@
-local ask = require("piwright.ask")
-local chat = require("piwright.chat")
-local coach = require("piwright.coach")
-local coach_float = require("piwright.coach_float")
-local config = require("piwright.config")
-local highlights = require("piwright.highlights")
-local history = require("piwright.history")
-local picker = require("piwright.picker")
-local review = require("piwright.review")
-local sidebar = require("piwright.sidebar")
-local status = require("piwright.status")
-local subq = require("piwright.subq")
+local ask = require("koan.ask")
+local chat = require("koan.chat")
+local coach = require("koan.coach")
+local coach_float = require("koan.coach_float")
+local config = require("koan.config")
+local highlights = require("koan.highlights")
+local history = require("koan.history")
+local picker = require("koan.picker")
+local review = require("koan.review")
+local sidebar = require("koan.sidebar")
+local status = require("koan.status")
+local subq = require("koan.subq")
 
 local M = {}
 
@@ -79,7 +79,7 @@ end
 local function run_coach_action(fn)
   local item = coach.item_at_cursor()
   if not item then
-    vim.notify("piwright: no coach comment on this line", vim.log.levels.INFO)
+    vim.notify("koan: no coach comment on this line", vim.log.levels.INFO)
     return
   end
   fn(item)
@@ -103,13 +103,13 @@ local function dispatch(sub, cmd)
     if chat.current then
       chat.next(chat.current, sidebar.render)
     else
-      vim.notify("piwright: nothing to step through yet", vim.log.levels.INFO)
+      vim.notify("koan: nothing to step through yet", vim.log.levels.INFO)
     end
   elseif sub == "back" then
     if chat.current then
       chat.back(chat.current, sidebar.render)
     else
-      vim.notify("piwright: nothing to step through yet", vim.log.levels.INFO)
+      vim.notify("koan: nothing to step through yet", vim.log.levels.INFO)
     end
   elseif sub == "review" then
     review.run(current_code_buf())
@@ -141,7 +141,7 @@ local function dispatch(sub, cmd)
       chat.retry(chat.current, sidebar.render)
     end
   else
-    vim.notify("piwright: unknown command: " .. sub, vim.log.levels.WARN)
+    vim.notify("koan: unknown command: " .. sub, vim.log.levels.WARN)
   end
 end
 
@@ -152,43 +152,43 @@ local function setup_keymaps()
 
   map("n", "<leader>pp", function()
     dispatch("toggle")
-  end, "Piwright: toggle sidebar")
+  end, "Koan: toggle sidebar")
   map("n", "<leader>ph", function()
     dispatch("pick")
-  end, "Piwright: pick help")
+  end, "Koan: pick help")
   map("n", "<leader>pn", function()
     dispatch("next")
-  end, "Piwright: next hint or step")
+  end, "Koan: next hint or step")
   map("n", "<leader>pb", function()
     dispatch("back")
-  end, "Piwright: previous hint or step")
+  end, "Koan: previous hint or step")
   map("n", "<leader>pr", function()
     dispatch("review")
-  end, "Piwright: review file")
+  end, "Koan: review file")
   map("n", "<leader>pe", function()
     dispatch("example")
-  end, "Piwright: docs example")
+  end, "Koan: docs example")
   map("n", "<leader>ps", function()
     dispatch("solved")
-  end, "Piwright: mark coach note solved")
+  end, "Koan: mark coach note solved")
   map("n", "<leader>pd", function()
     dispatch("dismiss")
-  end, "Piwright: dismiss coach note")
+  end, "Koan: dismiss coach note")
   map("n", "<leader>pw", function()
     dispatch("why")
-  end, "Piwright: explain coach note")
+  end, "Koan: explain coach note")
 
   map(
     "x",
     "<leader>pa",
-    ":<C-u>lua require('piwright.ask').open(false)<CR>",
-    "Piwright: ask about selection"
+    ":<C-u>lua require('koan.ask').open(false)<CR>",
+    "Koan: ask about selection"
   )
   map(
     "x",
     "<leader>pA",
-    ":<C-u>lua require('piwright.ask').open(true)<CR>",
-    "Piwright: ask about selection in sidebar"
+    ":<C-u>lua require('koan.ask').open(true)<CR>",
+    "Koan: ask about selection in sidebar"
   )
 end
 
@@ -196,7 +196,7 @@ function M.setup(opts)
   config.setup(opts)
   highlights.setup()
 
-  vim.api.nvim_create_user_command("Piwright", function(cmd)
+  vim.api.nvim_create_user_command("Koan", function(cmd)
     dispatch(vim.trim(cmd.args or ""), cmd)
   end, {
     nargs = "?",
@@ -212,7 +212,7 @@ function M.setup(opts)
     setup_keymaps()
   end
 
-  local group = vim.api.nvim_create_augroup("piwright", { clear = true })
+  local group = vim.api.nvim_create_augroup("koan", { clear = true })
   vim.api.nvim_create_autocmd({ "BufEnter", "BufReadPost" }, {
     group = group,
     callback = function(args)
@@ -224,7 +224,7 @@ function M.setup(opts)
   if config.options.check_on_startup ~= false then
     subq.check_models(function(ok, msg)
       if not ok then
-        vim.notify("piwright: " .. msg, vim.log.levels.ERROR)
+        vim.notify("koan: " .. msg, vim.log.levels.ERROR)
       end
     end)
   end

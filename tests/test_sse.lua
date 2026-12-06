@@ -1,5 +1,5 @@
 local h = require("helpers")
-local sse = require("piwright.sse")
+local sse = require("koan.sse")
 
 local T = {}
 

@@ -1,6 +1,6 @@
 local h = require("helpers")
-local config = require("piwright.config")
-local subq = require("piwright.subq")
+local config = require("koan.config")
+local subq = require("koan.subq")
 
 local T = {}
 

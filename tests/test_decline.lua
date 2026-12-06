@@ -1,5 +1,5 @@
 local h = require("helpers")
-local decline = require("piwright.decline")
+local decline = require("koan.decline")
 
 local T = {}
 

@@ -1,10 +1,10 @@
-local config = require("piwright.config")
-local subq = require("piwright.subq")
+local config = require("koan.config")
+local subq = require("koan.subq")
 
 local M = {}
 
 function M.check()
-  vim.health.start("piwright")
+  vim.health.start("koan")
 
   local has_curl = vim.fn.executable("curl") == 1
   if has_curl then

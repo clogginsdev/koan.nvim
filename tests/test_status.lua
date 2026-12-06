@@ -1,10 +1,10 @@
 local h = require("helpers")
-local ask = require("piwright.ask")
-local chat = require("piwright.chat")
-local coach = require("piwright.coach")
-local coach_float = require("piwright.coach_float")
-local sidebar = require("piwright.sidebar")
-local status = require("piwright.status")
+local ask = require("koan.ask")
+local chat = require("koan.chat")
+local coach = require("koan.coach")
+local coach_float = require("koan.coach_float")
+local sidebar = require("koan.sidebar")
+local status = require("koan.status")
 
 local T = {}
 

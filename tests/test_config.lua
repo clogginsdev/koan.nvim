@@ -1,5 +1,5 @@
 local h = require("helpers")
-local config = require("piwright.config")
+local config = require("koan.config")
 
 local T = {}
 
@@ -52,7 +52,7 @@ function T.reasoning_effort_none_is_dropped_with_warning()
     h.eq(#noticed, 1)
     h.eq(
       noticed[1].msg,
-      'piwright: reasoning_effort "none" is not allowed; using the model default'
+      'koan: reasoning_effort "none" is not allowed; using the model default'
     )
     h.eq(noticed[1].level, vim.log.levels.WARN)
   end)

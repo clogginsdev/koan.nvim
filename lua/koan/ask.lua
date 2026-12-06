@@ -1,35 +1,35 @@
-local chat = require("piwright.chat")
-local config = require("piwright.config")
-local hints = require("piwright.hints")
-local history = require("piwright.history")
-local layout = require("piwright.layout")
-local sidebar = require("piwright.sidebar")
+local chat = require("koan.chat")
+local config = require("koan.config")
+local hints = require("koan.hints")
+local history = require("koan.history")
+local layout = require("koan.layout")
+local sidebar = require("koan.sidebar")
 
 local M = {}
 
-local SEL_NS = vim.api.nvim_create_namespace("piwright_ask_selection")
-local FLOAT_NS = vim.api.nvim_create_namespace("piwright_ask_float")
-local PLACEHOLDER_NS = vim.api.nvim_create_namespace("piwright_ask_placeholder")
-local AUGROUP = vim.api.nvim_create_augroup("PiwrightAsk", { clear = true })
+local SEL_NS = vim.api.nvim_create_namespace("koan_ask_selection")
+local FLOAT_NS = vim.api.nvim_create_namespace("koan_ask_float")
+local PLACEHOLDER_NS = vim.api.nvim_create_namespace("koan_ask_placeholder")
+local AUGROUP = vim.api.nvim_create_augroup("KoanAsk", { clear = true })
 
 local MAX_HEIGHT = 14
 
 local INPUT_FOOTER = {
-  { "<CR>", "PiwrightText" },
-  { " ask · ", "PiwrightMuted" },
-  { "<Esc>", "PiwrightText" },
-  { " cancel · ", "PiwrightMuted" },
-  { "<C-o>", "PiwrightText" },
-  { " move to sidebar", "PiwrightMuted" },
+  { "<CR>", "KoanText" },
+  { " ask · ", "KoanMuted" },
+  { "<Esc>", "KoanText" },
+  { " cancel · ", "KoanMuted" },
+  { "<C-o>", "KoanText" },
+  { " move to sidebar", "KoanMuted" },
 }
 
 local ANSWER_FOOTER = {
-  { "n", "PiwrightText" },
-  { " next hint · ", "PiwrightMuted" },
-  { "<C-o>", "PiwrightText" },
-  { " move to sidebar · ", "PiwrightMuted" },
-  { "q", "PiwrightText" },
-  { " close", "PiwrightMuted" },
+  { "n", "KoanText" },
+  { " next hint · ", "KoanMuted" },
+  { "<C-o>", "KoanText" },
+  { " move to sidebar · ", "KoanMuted" },
+  { "q", "KoanText" },
+  { " close", "KoanMuted" },
 }
 
 local state = nil
@@ -119,11 +119,11 @@ function M.build_lines(thread, width, max_height)
 
   local top = {}
   if borderless then
-    local subtitle = input_only and "piwright" or "only these lines"
+    local subtitle = input_only and "koan" or "only these lines"
     local trow = layout.title_row(title, subtitle, width)
     top[1] = {
       text = trow,
-      hls = { { hl_group = "PiwrightFloatTitle", col_start = 0, col_end = -1 } },
+      hls = { { hl_group = "KoanFloatTitle", col_start = 0, col_end = -1 } },
     }
     top[2] = { text = "", hls = {} }
   end
@@ -136,7 +136,7 @@ function M.build_lines(thread, width, max_height)
     bottom[#bottom + 1] = {
       text = "› ",
       is_input = true,
-      hls = { { hl_group = "PiwrightMuted", col_start = 0, col_end = #"›" } },
+      hls = { { hl_group = "KoanMuted", col_start = 0, col_end = #"›" } },
     }
     if borderless then
       bottom[#bottom + 1] = { text = "", hls = {} }
@@ -154,18 +154,18 @@ function M.build_lines(thread, width, max_height)
           for idx, qline in ipairs(wrapped) do
             if idx == 1 then
               body[#body + 1] = make_parts_row({
-                { "you", "PiwrightMuted" },
-                { "  " .. qline, "PiwrightText" },
+                { "you", "KoanMuted" },
+                { "  " .. qline, "KoanText" },
               })
               last_user_row = #body
             else
-              body[#body + 1] = make_line_row("     " .. qline, "PiwrightText")
+              body[#body + 1] = make_line_row("     " .. qline, "KoanText")
             end
           end
           body[#body + 1] = { text = "", hls = {} }
         else
-          local group = turn.kind == "error" and "PiwrightError"
-            or (turn.kind == "note" and "PiwrightMuted" or "PiwrightText")
+          local group = turn.kind == "error" and "KoanError"
+            or (turn.kind == "note" and "KoanMuted" or "KoanText")
           local content = strip_fences(turn.content or "")
           for _, tline in ipairs(layout.wrap(content, width)) do
             body[#body + 1] = make_line_row(tline, group)
@@ -177,19 +177,19 @@ function M.build_lines(thread, width, max_height)
 
     if thread then
       if thread.status == "thinking" or thread.status == "streaming" then
-        body[#body + 1] = make_line_row("▍", "PiwrightTutor")
+        body[#body + 1] = make_line_row("▍", "KoanTutor")
         body[#body + 1] = { text = "", hls = {} }
       elseif thread.status == "offline" then
         local msg = "✕ Can't reach " .. (config.options.model_name or "SubQ Savant")
-        body[#body + 1] = make_line_row(msg, "PiwrightError")
+        body[#body + 1] = make_line_row(msg, "KoanError")
         body[#body + 1] = { text = "", hls = {} }
       elseif thread.status == "error" then
-        body[#body + 1] = make_line_row("✕ " .. (thread.error or "Request failed"), "PiwrightError")
+        body[#body + 1] = make_line_row("✕ " .. (thread.error or "Request failed"), "KoanError")
         body[#body + 1] = { text = "", hls = {} }
       elseif thread.status == "stopped" then
         local last = turns[#turns]
         if not (last and last.kind == "note" and last.content == "stopped") then
-          body[#body + 1] = make_line_row("stopped", "PiwrightMuted")
+          body[#body + 1] = make_line_row("stopped", "KoanMuted")
           body[#body + 1] = { text = "", hls = {} }
         end
       end
@@ -197,13 +197,13 @@ function M.build_lines(thread, width, max_height)
 
     local level = (thread and thread.hints and thread.hints.level) or 1
     bottom[#bottom + 1] = make_parts_row({
-      { hints.label(level), "PiwrightHint" },
-      { "  " .. (hints.NAMES[level] or ""), "PiwrightMuted" },
+      { hints.label(level), "KoanHint" },
+      { "  " .. (hints.NAMES[level] or ""), "KoanMuted" },
     })
     bottom[#bottom + 1] = {
       text = "› ",
       is_input = true,
-      hls = { { hl_group = "PiwrightMuted", col_start = 0, col_end = #"›" } },
+      hls = { { hl_group = "KoanMuted", col_start = 0, col_end = #"›" } },
     }
     if borderless then
       bottom[#bottom + 1] = { text = "", hls = {} }
@@ -368,7 +368,7 @@ local function update_placeholder()
     local col = math.min(#"› ", #line)
     vim.api.nvim_buf_set_extmark(state.buf, PLACEHOLDER_NS, row, col, {
       virt_text = {
-        { string.format("Follow up on L%d–%d…", sel.start_line, sel.end_line), "PiwrightMuted" },
+        { string.format("Follow up on L%d–%d…", sel.start_line, sel.end_line), "KoanMuted" },
       },
       virt_text_pos = "overlay",
     })
@@ -503,7 +503,7 @@ function M.open(to_sidebar)
   vim.bo[buf].buftype = "nofile"
   vim.bo[buf].bufhidden = "wipe"
   vim.bo[buf].swapfile = false
-  vim.bo[buf].filetype = "piwright"
+  vim.bo[buf].filetype = "koan"
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   apply_highlights(buf, lines, hls)
 
@@ -512,7 +512,7 @@ function M.open(to_sidebar)
   local win = vim.api.nvim_open_win(buf, true, cfg)
 
   vim.wo[win].winhighlight =
-    "NormalFloat:PiwrightFloat,FloatTitle:PiwrightFloatTitle,FloatFooter:PiwrightMuted"
+    "NormalFloat:KoanFloat,FloatTitle:KoanFloatTitle,FloatFooter:KoanMuted"
   vim.wo[win].wrap = true
   vim.wo[win].linebreak = true
   vim.wo[win].number = false

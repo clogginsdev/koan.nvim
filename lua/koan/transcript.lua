@@ -1,6 +1,6 @@
-local config = require("piwright.config")
-local hints = require("piwright.hints")
-local layout = require("piwright.layout")
+local config = require("koan.config")
+local hints = require("koan.hints")
+local layout = require("koan.layout")
 
 local M = {}
 
@@ -90,12 +90,12 @@ local function add_code_quote(b, lnum, code)
   local num_start = #"▎ "
   local num_end = num_start + #lnum_str
   local code_start = num_end + 2
-  add_hl(b, row, "PiwrightTutor", 0, math.min(bar_end, #text))
+  add_hl(b, row, "KoanTutor", 0, math.min(bar_end, #text))
   if #text > num_start then
-    add_hl(b, row, "PiwrightMuted", num_start, math.min(num_end, #text))
+    add_hl(b, row, "KoanMuted", num_start, math.min(num_end, #text))
   end
   if #text > code_start then
-    add_hl(b, row, "PiwrightText", code_start, -1)
+    add_hl(b, row, "KoanText", code_start, -1)
   end
 end
 
@@ -106,7 +106,7 @@ local function add_selection(b, thread, sel)
   end
   local left = string.format("%s:%d–%d", tail, sel.start_line, sel.end_line)
   local header = layout.split(left, "selection", b.width)
-  add(b, header, "PiwrightMuted")
+  add(b, header, "KoanMuted")
   for idx, line in ipairs(sel.lines or {}) do
     add_code_quote(b, (sel.start_line or 1) + idx - 1, line)
   end
@@ -123,10 +123,10 @@ local function add_empty_state(b, thread)
     greeting = "Hi. I'm here to coach. You write the code; I'll help you think it through."
   end
 
-  add(b, "tutor", "PiwrightTutor")
-  add(b, greeting, "PiwrightText")
+  add(b, "tutor", "KoanTutor")
+  add(b, greeting, "KoanText")
   add(b, "")
-  add(b, "What do you need?", "PiwrightText")
+  add(b, "What do you need?", "KoanText")
   local menu = {
     { "1", "Getting started", "plan the first steps" },
     { "2", "I'm stuck", "hints, one level at a time" },
@@ -140,15 +140,15 @@ local function add_empty_state(b, thread)
     local pad = string.rep(" ", name_width - vim.fn.strdisplaywidth(entry[2]))
     add_parts(b, {
       { "  ", nil },
-      { entry[1], "PiwrightTutor" },
+      { entry[1], "KoanTutor" },
       { "  ", nil },
-      { entry[2], "PiwrightText" },
+      { entry[2], "KoanText" },
       { pad .. "  ", nil },
-      { entry[3], "PiwrightMuted" },
+      { entry[3], "KoanMuted" },
     })
   end
   add(b, "")
-  add(b, "Or select lines and press <leader>pa to ask about them.", "PiwrightMuted")
+  add(b, "Or select lines and press <leader>pa to ask about them.", "KoanMuted")
 
   if thread and thread.selection then
     add(b, "")
@@ -162,46 +162,46 @@ local function add_offline(b)
   local retry = config.options.retry_seconds or 20
 
   local r1 = add_parts(b, {
-    { "✕", "PiwrightError" },
-    { " Can't reach " .. model_name, "PiwrightText" },
+    { "✕", "KoanError" },
+    { " Can't reach " .. model_name, "KoanText" },
   })
-  add_line_hl(b, r1, "PiwrightErrorCard")
+  add_line_hl(b, r1, "KoanErrorCard")
 
   local r2 = add(
     b,
     string.format("  No response after %d s. Your question is kept and", timeout),
-    "PiwrightText"
+    "KoanText"
   )
-  add_line_hl(b, r2, "PiwrightErrorCard")
+  add_line_hl(b, r2, "KoanErrorCard")
 
-  local r3 = add(b, "  nothing in your buffer changed. Keep coding.", "PiwrightText")
-  add_line_hl(b, r3, "PiwrightErrorCard")
+  local r3 = add(b, "  nothing in your buffer changed. Keep coding.", "KoanText")
+  add_line_hl(b, r3, "KoanErrorCard")
 
   local r4 = add(b, "")
-  add_line_hl(b, r4, "PiwrightErrorCard")
+  add_line_hl(b, r4, "KoanErrorCard")
 
   local r5 = add_parts(b, {
     { "  ", nil },
-    { "r", "PiwrightError" },
-    { " retry   ", "PiwrightText" },
-    { ":checkhealth piwright", "PiwrightMuted" },
+    { "r", "KoanError" },
+    { " retry   ", "KoanText" },
+    { ":checkhealth koan", "KoanMuted" },
   })
-  add_line_hl(b, r5, "PiwrightErrorCard")
+  add_line_hl(b, r5, "KoanErrorCard")
 
   add(b, "")
   add(
     b,
     "Coach review skips scans while offline. Comments already in your code stay put.",
-    "PiwrightMuted"
+    "KoanMuted"
   )
   add(b, "")
   add(
     b,
     string.format(
-      'Retrying on its own in %d s. Model and endpoint are set in require("piwright").setup().',
+      'Retrying on its own in %d s. Model and endpoint are set in require("koan").setup().',
       retry
     ),
-    "PiwrightMuted"
+    "KoanMuted"
   )
 end
 
@@ -209,19 +209,19 @@ local function add_review(b, thread, turn)
   local stamp = os.date("%H:%M", turn.time or thread.created or os.time())
   local hline, hrcol = layout.split("tutor", "review · " .. stamp, b.width)
   local hrow = add(b, hline)
-  add_hl(b, hrow, "PiwrightTutor", 0, #"tutor")
-  add_hl(b, hrow, "PiwrightMuted", hrcol, -1)
+  add_hl(b, hrow, "KoanTutor", 0, #"tutor")
+  add_hl(b, hrow, "KoanMuted", hrcol, -1)
 
   local res = turn.review
   if not res then
     for _, line in ipairs(vim.split(turn.content or "", "\n", { plain = true })) do
-      add(b, line, "PiwrightText")
+      add(b, line, "KoanText")
     end
     return
   end
 
   for _, line in ipairs(vim.split(res.intro or "", "\n", { plain = true })) do
-    add(b, line, "PiwrightText")
+    add(b, line, "KoanText")
   end
   add(b, "")
 
@@ -230,27 +230,27 @@ local function add_review(b, thread, turn)
     local left = ltag .. "  " .. (note.title or "")
     local line, rcol = layout.split(left, "<CR> jump", b.width)
     local row = add(b, line)
-    add_hl(b, row, "PiwrightWarnText", 0, #ltag)
-    add_hl(b, row, "PiwrightText", #ltag + 2, #left)
-    add_hl(b, row, "PiwrightMuted", rcol, -1)
+    add_hl(b, row, "KoanWarnText", 0, #ltag)
+    add_hl(b, row, "KoanText", #ltag + 2, #left)
+    add_hl(b, row, "KoanMuted", rcol, -1)
     for _, eline in ipairs(vim.split(note.explanation or "", "\n", { plain = true })) do
-      add(b, "     " .. eline, "PiwrightText")
+      add(b, "     " .. eline, "KoanText")
     end
     add(b, "")
   end
 
   add_parts(b, {
-    { "Good", "PiwrightSolved" },
-    { "  " .. (res.good or ""), "PiwrightText" },
+    { "Good", "KoanSolved" },
+    { "  " .. (res.good or ""), "KoanText" },
   })
   add(b, "")
   add_parts(b, {
-    { "]q", "PiwrightTutor" },
-    { " / ", "PiwrightMuted" },
-    { "[q", "PiwrightTutor" },
-    { " next / prev   ", "PiwrightMuted" },
-    { "r", "PiwrightTutor" },
-    { " re-review", "PiwrightMuted" },
+    { "]q", "KoanTutor" },
+    { " / ", "KoanMuted" },
+    { "[q", "KoanTutor" },
+    { " next / prev   ", "KoanMuted" },
+    { "r", "KoanTutor" },
+    { " re-review", "KoanMuted" },
   })
 end
 
@@ -258,13 +258,13 @@ local function add_coach_note(b, thread, turn)
   local stamp = os.date("%H:%M", turn.time or thread.created or os.time())
   local hline, hrcol = layout.split("coach review", "on save · " .. stamp, b.width)
   local hrow = add(b, hline)
-  add_hl(b, hrow, "PiwrightTutor", 0, #"coach review")
-  add_hl(b, hrow, "PiwrightMuted", hrcol, -1)
+  add_hl(b, hrow, "KoanTutor", 0, #"coach review")
+  add_hl(b, hrow, "KoanMuted", hrcol, -1)
 
   local items = turn.items
   if not items then
     for _, line in ipairs(vim.split(turn.content or "", "\n", { plain = true })) do
-      add(b, line, "PiwrightText")
+      add(b, line, "KoanText")
     end
     return
   end
@@ -286,7 +286,7 @@ local function add_coach_note(b, thread, turn)
       count_word(n),
       spot
     ),
-    "PiwrightText"
+    "KoanText"
   )
 
   if n > 0 then
@@ -296,21 +296,21 @@ local function add_coach_note(b, thread, turn)
       local left = "◆ " .. ltag .. "  " .. (item.short or "")
       local line, rcol = layout.split(left, "<CR> open", b.width)
       local row = add(b, line)
-      add_hl(b, row, "PiwrightGhostSign", 0, #"◆")
-      add_hl(b, row, "PiwrightMuted", #"◆ ", #"◆ " + #ltag)
-      add_hl(b, row, "PiwrightText", #"◆ " + #ltag + 2, #left)
-      add_hl(b, row, "PiwrightMuted", rcol, -1)
+      add_hl(b, row, "KoanGhostSign", 0, #"◆")
+      add_hl(b, row, "KoanMuted", #"◆ ", #"◆ " + #ltag)
+      add_hl(b, row, "KoanText", #"◆ " + #ltag + 2, #left)
+      add_hl(b, row, "KoanMuted", rcol, -1)
     end
   end
 
   add(b, "")
   add_parts(b, {
-    { "]q", "PiwrightTutor" },
-    { " / ", "PiwrightMuted" },
-    { "[q", "PiwrightTutor" },
-    { " step through   ", "PiwrightMuted" },
-    { "<leader>pw", "PiwrightTutor" },
-    { " why", "PiwrightMuted" },
+    { "]q", "KoanTutor" },
+    { " / ", "KoanMuted" },
+    { "[q", "KoanTutor" },
+    { " step through   ", "KoanMuted" },
+    { "<leader>pw", "KoanTutor" },
+    { " why", "KoanMuted" },
   })
   add(b, "")
   local every = (config.options.review and config.options.review.every_nth_save) or 2
@@ -322,7 +322,7 @@ local function add_coach_note(b, thread, turn)
       ordinal(every),
       max_vis
     ),
-    "PiwrightMuted"
+    "KoanMuted"
   )
 end
 
@@ -330,47 +330,47 @@ local function add_coach_scope(b, thread, turn)
   local lnum = turn.line or (thread and thread.scope_line) or 1
   local hline, hrcol = layout.split("coach review", string.format("L%d only", lnum), b.width)
   local hrow = add(b, hline)
-  add_hl(b, hrow, "PiwrightTutor", 0, #"coach review")
-  add_hl(b, hrow, "PiwrightMuted", hrcol, -1)
+  add_hl(b, hrow, "KoanTutor", 0, #"coach review")
+  add_hl(b, hrow, "KoanMuted", hrcol, -1)
 
   local ltag = string.format("L%d", lnum)
   add_parts(b, {
-    { "◆", "PiwrightGhostSign" },
+    { "◆", "KoanGhostSign" },
     { " ", nil },
-    { ltag, "PiwrightMuted" },
-    { "  " .. (turn.short or ""), "PiwrightText" },
+    { ltag, "KoanMuted" },
+    { "  " .. (turn.short or ""), "KoanText" },
   })
   add_code_quote(b, lnum, turn.code or "")
 end
 
 local function add_decline(b, turn)
-  add(b, "tutor", "PiwrightTutor")
+  add(b, "tutor", "KoanTutor")
   local content_lines = vim.split(turn.content or "", "\n", { plain = true })
   for idx, line in ipairs(content_lines) do
     if idx == #content_lines then
-      add(b, line, "PiwrightMuted")
+      add(b, line, "KoanMuted")
     else
       local ks, ke = line:find("<leader>p%a")
       if ks then
         add_parts(b, {
           { line:sub(1, ks - 1), nil },
-          { line:sub(ks, ke), "PiwrightTutor" },
-          { line:sub(ke + 1), "PiwrightText" },
+          { line:sub(ks, ke), "KoanTutor" },
+          { line:sub(ke + 1), "KoanText" },
         })
       else
-        add(b, line, "PiwrightText")
+        add(b, line, "KoanText")
       end
     end
   end
 end
 
 local function add_user_turn(b, thread, turn, show_selection)
-  add(b, "you", "PiwrightMuted")
+  add(b, "you", "KoanMuted")
   if show_selection and thread.selection then
     add_selection(b, thread, thread.selection)
   end
   for _, line in ipairs(vim.split(turn.content or "", "\n", { plain = true })) do
-    add(b, line, "PiwrightUser")
+    add(b, line, "KoanUser")
   end
 end
 
@@ -385,16 +385,16 @@ local function add_steps(b, thread)
     if idx == thread.steps.current then
       local line, rcol = layout.split(left, "now", b.width)
       local row = add(b, line)
-      add_hl(b, row, "PiwrightTutor", 0, #num)
-      add_hl(b, row, "PiwrightText", #num + 2, #left)
-      add_hl(b, row, "PiwrightTutor", rcol, -1)
+      add_hl(b, row, "KoanTutor", 0, #num)
+      add_hl(b, row, "KoanText", #num + 2, #left)
+      add_hl(b, row, "KoanTutor", rcol, -1)
     else
       local row = add(b, left)
-      add_hl(b, row, "PiwrightTutor", 0, #num)
-      add_hl(b, row, "PiwrightText", #num + 2, -1)
+      add_hl(b, row, "KoanTutor", 0, #num)
+      add_hl(b, row, "KoanText", #num + 2, -1)
     end
     for _, qline in ipairs(vim.split(item.question or "", "\n", { plain = true })) do
-      add(b, "     " .. qline, "PiwrightMuted")
+      add(b, "     " .. qline, "KoanMuted")
     end
   end
   add(b, "")
@@ -402,8 +402,8 @@ local function add_steps(b, thread)
   local fright = string.format("%d steps shown, more later", #thread.steps.items)
   local fline = layout.split(fleft, fright, b.width)
   local frow = add(b, fline)
-  add_hl(b, frow, "PiwrightTutor", 0, #"<leader>pn")
-  add_hl(b, frow, "PiwrightMuted", #"<leader>pn", -1)
+  add_hl(b, frow, "KoanTutor", 0, #"<leader>pn")
+  add_hl(b, frow, "KoanMuted", #"<leader>pn", -1)
 end
 
 local function add_hint_block(b, thread)
@@ -411,7 +411,7 @@ local function add_hint_block(b, thread)
   local added_locked = false
   for n = 1, 3 do
     if hints.is_locked(thread.hints, n) then
-      add(b, hints.header(thread.hints, n), "PiwrightMuted")
+      add(b, hints.header(thread.hints, n), "KoanMuted")
       added_locked = true
     end
   end
@@ -419,17 +419,17 @@ local function add_hint_block(b, thread)
     add(b, "")
   end
   add_parts(b, {
-    { "<leader>pn", "PiwrightTutor" },
-    { " next hint   ", "PiwrightMuted" },
-    { "<leader>pb", "PiwrightTutor" },
-    { " back", "PiwrightMuted" },
+    { "<leader>pn", "KoanTutor" },
+    { " next hint   ", "KoanMuted" },
+    { "<leader>pb", "KoanTutor" },
+    { " back", "KoanMuted" },
   })
   if thread.scope_line then
     add_parts(b, {
-      { "<leader>ps", "PiwrightTutor" },
-      { " mark solved   ", "PiwrightMuted" },
-      { "<leader>pd", "PiwrightTutor" },
-      { " dismiss", "PiwrightMuted" },
+      { "<leader>ps", "KoanTutor" },
+      { " mark solved   ", "KoanMuted" },
+      { "<leader>pd", "KoanTutor" },
+      { " dismiss", "KoanMuted" },
     })
   end
 end
@@ -443,23 +443,23 @@ local function add_tutor_turn(b, thread, turn, opts)
         or "I'm stuck"
       local hline, hrcol = layout.split(left, tag, b.width)
       local hrow = add(b, hline)
-      add_hl(b, hrow, "PiwrightHint", 0, #left)
-      add_hl(b, hrow, "PiwrightMuted", hrcol, -1)
-      add(b, hints.NAMES[hint_level] or "", "PiwrightMuted")
+      add_hl(b, hrow, "KoanHint", 0, #left)
+      add_hl(b, hrow, "KoanMuted", hrcol, -1)
+      add(b, hints.NAMES[hint_level] or "", "KoanMuted")
     else
-      add(b, hints.label(hint_level) .. "  " .. (hints.NAMES[hint_level] or ""), "PiwrightMuted")
+      add(b, hints.label(hint_level) .. "  " .. (hints.NAMES[hint_level] or ""), "KoanMuted")
     end
   elseif turn.kind == "steps" then
     local hline, hrcol = layout.split("tutor", "getting started", b.width)
     local hrow = add(b, hline)
-    add_hl(b, hrow, "PiwrightTutor", 0, #"tutor")
-    add_hl(b, hrow, "PiwrightMuted", hrcol, -1)
+    add_hl(b, hrow, "KoanTutor", 0, #"tutor")
+    add_hl(b, hrow, "KoanMuted", hrcol, -1)
   else
-    add(b, "tutor", "PiwrightTutor")
+    add(b, "tutor", "KoanTutor")
   end
 
   for _, line in ipairs(vim.split(turn.content or "", "\n", { plain = true })) do
-    add(b, line, "PiwrightText")
+    add(b, line, "KoanText")
   end
 
   if opts.show_steps and thread.steps and #thread.steps.items > 0 then
@@ -525,7 +525,7 @@ function M.build(thread, width)
           add_offline(b)
         elseif turn.kind == "note" then
           for _, line in ipairs(vim.split(turn.content or "", "\n", { plain = true })) do
-            add(b, line, "PiwrightMuted")
+            add(b, line, "KoanMuted")
           end
         elseif turn.kind == "coach" then
           add_coach_note(b, thread, turn)
@@ -563,15 +563,15 @@ function M.build(thread, width)
     if thread.status == "offline" then
       add_offline(b)
     elseif thread.status == "error" then
-      add(b, "✕ " .. (thread.error or "Request failed"), "PiwrightError")
-      add(b, "r retry   :checkhealth piwright", "PiwrightMuted")
+      add(b, "✕ " .. (thread.error or "Request failed"), "KoanError")
+      add(b, "r retry   :checkhealth koan", "KoanMuted")
     elseif thread.status == "thinking" or thread.status == "streaming" then
-      add(b, "tutor", "PiwrightTutor")
-      add(b, "▍", "PiwrightTutor")
+      add(b, "tutor", "KoanTutor")
+      add(b, "▍", "KoanTutor")
     elseif thread.status == "stopped" then
       local last = turns[#turns]
       if not (last and last.kind == "note" and last.content == "stopped") then
-        add(b, "stopped", "PiwrightMuted")
+        add(b, "stopped", "KoanMuted")
       end
     end
   end

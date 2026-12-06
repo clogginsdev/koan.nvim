@@ -1,5 +1,5 @@
-local config = require("piwright.config")
-local sse = require("piwright.sse")
+local config = require("koan.config")
+local sse = require("koan.sse")
 
 local M = {}
 

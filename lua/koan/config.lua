@@ -26,7 +26,7 @@ function M.setup(opts)
   if M.options.reasoning_effort == "none" then
     M.options.reasoning_effort = nil
     vim.notify(
-      'piwright: reasoning_effort "none" is not allowed; using the model default',
+      'koan: reasoning_effort "none" is not allowed; using the model default',
       vim.log.levels.WARN
     )
   end

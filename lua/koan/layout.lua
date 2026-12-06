@@ -1,4 +1,4 @@
-local config = require("piwright.config")
+local config = require("koan.config")
 
 local M = {}
 

@@ -1,6 +1,6 @@
 local h = require("helpers")
-local prompts = require("piwright.prompts")
-local decline = require("piwright.decline")
+local prompts = require("koan.prompts")
+local decline = require("koan.decline")
 
 local T = {}
 
@@ -49,7 +49,7 @@ end
 
 function T.selection_focuses_selected_lines_and_last_message()
   local msgs = prompts.messages({
-    path = "lua/piwright/hints.lua",
+    path = "lua/koan/hints.lua",
     filetype = "lua",
     text = "local M = {}\nfunction M.new() return { level = 1 } end\nfunction M.next(h) end",
     selection = { start_line = 5, end_line = 8, text = "function M.new() return { level = 1 } end" },
@@ -59,7 +59,7 @@ function T.selection_focuses_selected_lines_and_last_message()
 
   h.eq(#msgs, 3)
   local ctx = msgs[2].content
-  h.ok(ctx:find("lua/piwright/hints.lua", 1, true), "path must be in file-context message")
+  h.ok(ctx:find("lua/koan/hints.lua", 1, true), "path must be in file-context message")
   h.ok(ctx:find("5-8", 1, true), "line range must be in file-context message")
   h.ok(ctx:find("function M.new() return { level = 1 } end", 1, true), "selection text must be in file-context message")
   local sel_pos = ctx:find("ONLY these selected lines 5-8", 1, true)

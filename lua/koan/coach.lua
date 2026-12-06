@@ -1,13 +1,13 @@
-local chat = require("piwright.chat")
-local config = require("piwright.config")
-local prompts = require("piwright.prompts")
-local quickfix = require("piwright.quickfix")
-local sidebar = require("piwright.sidebar")
+local chat = require("koan.chat")
+local config = require("koan.config")
+local prompts = require("koan.prompts")
+local quickfix = require("koan.quickfix")
+local sidebar = require("koan.sidebar")
 
 local M = {}
 
-M.NS = vim.api.nvim_create_namespace("piwright_coach")
-local AUGROUP = vim.api.nvim_create_augroup("piwright_coach", { clear = true })
+M.NS = vim.api.nvim_create_namespace("koan_coach")
+local AUGROUP = vim.api.nvim_create_augroup("koan_coach", { clear = true })
 
 M.buffers = {}
 M.dismissed = {}
@@ -272,14 +272,14 @@ function M.render(bufnr, opts)
   end
 
   local cursor_line = nil
-  if vim.api.nvim_get_current_buf() == bufnr and not require("piwright.coach_float").is_open(bufnr) then
+  if vim.api.nvim_get_current_buf() == bufnr and not require("koan.coach_float").is_open(bufnr) then
     cursor_line = vim.api.nvim_win_get_cursor(0)[1]
   end
 
   for _, item in ipairs(state.items or {}) do
     local row = item.line - 1
     if item.status == "solved" then
-      local hl = item.fade_hl or "PiwrightSolved"
+      local hl = item.fade_hl or "KoanSolved"
       vim.api.nvim_buf_set_extmark(bufnr, M.NS, row, 0, {
         id = item.mark,
         right_gravity = false,
@@ -297,22 +297,22 @@ function M.render(bufnr, opts)
       if item.status == "stale" then
         sign_text = "◇"
         virt_text = {
-          { "◇ ", "PiwrightGhostSign" },
-          { "line changed · re-checks on save", "PiwrightGhostStale" },
+          { "◇ ", "KoanGhostSign" },
+          { "line changed · re-checks on save", "KoanGhostStale" },
         }
       elseif item.status == "still_off" then
         virt_text = {
-          { "◆ ", "PiwrightGhostSign" },
-          { "Still off after re-check.", "PiwrightGhost" },
+          { "◆ ", "KoanGhostSign" },
+          { "Still off after re-check.", "KoanGhost" },
         }
       else
         virt_text = {
-          { "◆ ", "PiwrightGhostSign" },
-          { item.short, "PiwrightGhost" },
+          { "◆ ", "KoanGhostSign" },
+          { item.short, "KoanGhost" },
         }
       end
       if cursor_line == item.line then
-        virt_text[#virt_text + 1] = { "  <leader>pw why", "PiwrightGhostStale" }
+        virt_text[#virt_text + 1] = { "  <leader>pw why", "KoanGhostStale" }
       end
       vim.api.nvim_buf_set_extmark(bufnr, M.NS, row, 0, {
         id = item.mark,
@@ -320,7 +320,7 @@ function M.render(bufnr, opts)
         virt_text = virt_text,
         virt_text_pos = "eol",
         sign_text = sign_text,
-        sign_hl_group = "PiwrightGhostSign",
+        sign_hl_group = "KoanGhostSign",
       })
     else
       vim.api.nvim_buf_set_extmark(bufnr, M.NS, row, 0, {
@@ -341,7 +341,7 @@ function M.render(bufnr, opts)
         title = item.status == "still_off" and "Still off after re-check." or item.short,
       }
     end
-    quickfix.set("Piwright coach", quickfix.items(bufnr, notes))
+    quickfix.set("Koan coach", quickfix.items(bufnr, notes))
   end
 end
 
@@ -404,7 +404,7 @@ function M.on_save(bufnr)
     question = question,
   })
 
-  chat.checked_json({ bufnr = bufnr, file = file }, messages, "piwright_coach", M.SCAN_SCHEMA, function(err, result)
+  chat.checked_json({ bufnr = bufnr, file = file }, messages, "koan_coach", M.SCAN_SCHEMA, function(err, result)
     if err or not vim.api.nvim_buf_is_valid(bufnr) then
       return
     end
@@ -530,11 +530,11 @@ function M.dismiss(item)
     local dismiss_mark = vim.api.nvim_buf_set_extmark(bufnr, M.NS, row, 0, {
       right_gravity = false,
       virt_text = {
-        { "– Dismissed. Won't flag this again this session.", "PiwrightGhostStale" },
+        { "– Dismissed. Won't flag this again this session.", "KoanGhostStale" },
       },
       virt_text_pos = "eol",
       sign_text = "·",
-      sign_hl_group = "PiwrightGhostStale",
+      sign_hl_group = "KoanGhostStale",
     })
     vim.defer_fn(function()
       if vim.api.nvim_buf_is_valid(bufnr) then
@@ -578,7 +578,7 @@ function M.solve(item)
     question = question,
   })
 
-  chat.checked_json({ bufnr = bufnr, file = file }, messages, "piwright_solve", M.SOLVE_SCHEMA, function(err, res)
+  chat.checked_json({ bufnr = bufnr, file = file }, messages, "koan_solve", M.SOLVE_SCHEMA, function(err, res)
     if err then
       vim.notify("π couldn't re-check right now", vim.log.levels.WARN)
       return
@@ -589,7 +589,7 @@ function M.solve(item)
 
     if res.solved then
       item.status = "solved"
-      item.fade_hl = "PiwrightSolved"
+      item.fade_hl = "KoanSolved"
       M.render(bufnr)
       local remaining = count_open(M.buffers[bufnr])
       vim.notify(
@@ -599,14 +599,14 @@ function M.solve(item)
 
       vim.defer_fn(function()
         if vim.api.nvim_buf_is_valid(bufnr) and item.status == "solved" then
-          item.fade_hl = "PiwrightGhost"
+          item.fade_hl = "KoanGhost"
           M.render(bufnr, { skip_quickfix = true })
         end
       end, 500)
 
       vim.defer_fn(function()
         if vim.api.nvim_buf_is_valid(bufnr) and item.status == "solved" then
-          item.fade_hl = "PiwrightGhostStale"
+          item.fade_hl = "KoanGhostStale"
           M.render(bufnr, { skip_quickfix = true })
         end
       end, 1000)
@@ -626,7 +626,7 @@ function M.solve(item)
       item.expected = res.expected or ""
       item.rechecked = os.time()
       item.line_text = current_line
-      require("piwright.coach_float").open(item)
+      require("koan.coach_float").open(item)
       M.render(bufnr)
       vim.notify(string.format("π L%d re-checked: still off", lnum), vim.log.levels.INFO)
     end
@@ -676,7 +676,7 @@ function M.attach(bufnr)
   if attached[bufnr] then
     return
   end
-  if vim.bo[bufnr].buftype ~= "" or vim.bo[bufnr].filetype == "piwright" then
+  if vim.bo[bufnr].buftype ~= "" or vim.bo[bufnr].filetype == "koan" then
     return
   end
 

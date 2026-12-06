@@ -1,5 +1,5 @@
 local h = require("helpers")
-local quickfix = require("piwright.quickfix")
+local quickfix = require("koan.quickfix")
 
 local T = {}
 
@@ -22,9 +22,9 @@ function T.set_updates_quickfix_list()
     { line = 3, title = "Verify error path" },
   })
 
-  quickfix.set("Piwright Review", items)
+  quickfix.set("Koan Review", items)
   local qf = vim.fn.getqflist({ title = 1, items = 1 })
-  h.eq(qf.title, "Piwright Review")
+  h.eq(qf.title, "Koan Review")
   h.eq(#qf.items, 1)
   h.eq(qf.items[1].lnum, 3)
   h.eq(qf.items[1].text, "Verify error path")

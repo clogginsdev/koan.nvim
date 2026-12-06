@@ -1,5 +1,5 @@
-local chat = require("piwright.chat")
-local sidebar = require("piwright.sidebar")
+local chat = require("koan.chat")
+local sidebar = require("koan.sidebar")
 
 local M = {}
 
@@ -21,7 +21,7 @@ function M.choose(key)
     local placeholder = key == "start" and "What do you want to build?" or "What are you stuck on?"
     sidebar.focus_input(placeholder)
   elseif key == "review" then
-    require("piwright.review").run(buf)
+    require("koan.review").run(buf)
   end
 end
 

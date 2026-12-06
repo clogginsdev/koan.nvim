@@ -1,4 +1,4 @@
-local config = require("piwright.config")
+local config = require("koan.config")
 
 local M = {}
 
@@ -48,7 +48,7 @@ function M.check(reply, file_context, callback)
     return
   end
 
-  local subq = require("piwright.subq")
+  local subq = require("koan.subq")
   subq.decide(M.state(reply, file_context), M.QUESTION, M.INSTRUCTIONS, M.CRITERIA, function(err, probability)
     if err then
       callback(err)

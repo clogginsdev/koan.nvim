@@ -1,10 +1,10 @@
 local h = require("helpers")
-local chat = require("piwright.chat")
-local config = require("piwright.config")
-local decline = require("piwright.decline")
-local guard = require("piwright.guard")
-local history = require("piwright.history")
-local subq = require("piwright.subq")
+local chat = require("koan.chat")
+local config = require("koan.config")
+local decline = require("koan.decline")
+local guard = require("koan.guard")
+local history = require("koan.history")
+local subq = require("koan.subq")
 
 local T = {}
 

@@ -1,6 +1,6 @@
-# piwright.nvim
+# koan.nvim
 
-Piwright is a Neovim coding coach that helps you think through your code without writing it for you. It asks guiding questions, gives staged hints, reviews your files on request or on save, and quotes official documentation, while never editing your buffers or supplying fixes for your file.
+Koan is a Neovim coding coach that helps you think through your code without writing it for you. It asks guiding questions, gives staged hints, reviews your files on request or on save, and quotes official documentation, while never editing your buffers or supplying fixes for your file.
 
 ## Requirements
 
@@ -14,19 +14,19 @@ With [lazy.nvim](https://github.com/folke/lazy.nvim):
 
 ```lua
 {
-  "clogginsdev/piwright",
+  "clogginsdev/koan.nvim",
   config = function()
-    require("piwright").setup()
+    require("koan").setup()
   end,
 }
 ```
 
-You can display the current coach status in your statusline with `require("piwright").status()`.
+You can display the current coach status in your statusline with `require("koan").status()`.
 
 ## Setup defaults
 
 ```lua
-require("piwright").setup({
+require("koan").setup({
   sidebar = { position = "right", width = 0.33 },
   border = "none",
   float_title = "padded",
@@ -68,13 +68,13 @@ Inside the sidebar and floats: `q` closes, `r` retries or re-reviews, and `<C-c>
 
 ## Commands
 
-`:Piwright <subcommand>` supports:
+`:Koan <subcommand>` supports:
 
 `toggle`, `pick`, `ask`, `ask_sidebar`, `next`, `back`, `review`, `example`, `solved`, `dismiss`, `why`, `history`, `stop`, `retry`.
 
 ## Health check
 
-Run `:checkhealth piwright` to verify `curl`, `SUBQ_API_KEY`, Neovim version, and access to the configured model.
+Run `:checkhealth koan` to verify `curl`, `SUBQ_API_KEY`, Neovim version, and access to the configured model.
 
 ## How it stays code-free
 
@@ -82,33 +82,33 @@ Every request sends system instructions forbidding code or fixes for your file, 
 
 > I won't write it for you. It sticks much better when the code is yours, and you're close.
 
-Before any model reply is displayed, Piwright checks it with SubQ Snap (`guard_model`). If Snap detects code meant for your file, Piwright regenerates the answer up to `guard.max_regenerations` times and holds the reply back if it still contains code.
+Before any model reply is displayed, Koan checks it with SubQ Snap (`guard_model`). If Snap detects code meant for your file, Koan regenerates the answer up to `guard.max_regenerations` times and holds the reply back if it still contains code.
 
 Because of this check, a reply shows up once it is complete and checked. While it arrives, the sidebar winbar shows a spinner with "thinking" or "streaming".
 
 ## Layout
 
-- `lua/piwright/init.lua` — setup, `:Piwright` command, keymaps, autocmds, startup check, and status export.
-- `lua/piwright/config.lua` — default options and `setup()` merge.
-- `lua/piwright/highlights.lua` — highlight group definitions (`default = true`).
-- `lua/piwright/subq.lua` — HTTP adapter for SubQ chat, structured JSON, models, and Snap decisions.
-- `lua/piwright/sse.lua` — pure server-sent-events parser for streaming replies.
-- `lua/piwright/prompts.lua` — system prompt and cache-friendly message list builder.
-- `lua/piwright/guard.lua` — SubQ Snap no-code guardrail and regeneration loop.
-- `lua/piwright/decline.lua` — detects code-writing requests and formats the decline reply.
-- `lua/piwright/hints.lua` — hint level progression state (question, concept, where to look).
-- `lua/piwright/steps.lua` — getting-started step list state.
-- `lua/piwright/chat.lua` — thread state, streaming turns, guarded JSON calls, stop, and offline retry.
-- `lua/piwright/sidebar.lua` — right sidebar transcript and input windows, rendering, and spinner.
-- `lua/piwright/picker.lua` — help-type picker using `vim.ui.select`.
-- `lua/piwright/ask.lua` — highlight-to-ask floating window anchored to the selection.
-- `lua/piwright/history.lua` — persists and loads past threads in `stdpath("data")/piwright/history.json`.
-- `lua/piwright/review.lua` — on-request file review rendered to the sidebar and quickfix list.
-- `lua/piwright/coach.lua` — on-save Coach Review ghost comments, stale tracking, dismiss, and re-check.
-- `lua/piwright/coach_float.lua` — floating explanation and re-check window for Coach Review comments.
-- `lua/piwright/quickfix.lua` — builds and sets quickfix lists.
-- `lua/piwright/status.lua` — short statusline string helper.
-- `lua/piwright/health.lua` — `:checkhealth piwright` checks.
+- `lua/koan/init.lua` — setup, `:Koan` command, keymaps, autocmds, startup check, and status export.
+- `lua/koan/config.lua` — default options and `setup()` merge.
+- `lua/koan/highlights.lua` — highlight group definitions (`default = true`).
+- `lua/koan/subq.lua` — HTTP adapter for SubQ chat, structured JSON, models, and Snap decisions.
+- `lua/koan/sse.lua` — pure server-sent-events parser for streaming replies.
+- `lua/koan/prompts.lua` — system prompt and cache-friendly message list builder.
+- `lua/koan/guard.lua` — SubQ Snap no-code guardrail and regeneration loop.
+- `lua/koan/decline.lua` — detects code-writing requests and formats the decline reply.
+- `lua/koan/hints.lua` — hint level progression state (question, concept, where to look).
+- `lua/koan/steps.lua` — getting-started step list state.
+- `lua/koan/chat.lua` — thread state, streaming turns, guarded JSON calls, stop, and offline retry.
+- `lua/koan/sidebar.lua` — right sidebar transcript and input windows, rendering, and spinner.
+- `lua/koan/picker.lua` — help-type picker using `vim.ui.select`.
+- `lua/koan/ask.lua` — highlight-to-ask floating window anchored to the selection.
+- `lua/koan/history.lua` — persists and loads past threads in `stdpath("data")/koan/history.json`.
+- `lua/koan/review.lua` — on-request file review rendered to the sidebar and quickfix list.
+- `lua/koan/coach.lua` — on-save Coach Review ghost comments, stale tracking, dismiss, and re-check.
+- `lua/koan/coach_float.lua` — floating explanation and re-check window for Coach Review comments.
+- `lua/koan/quickfix.lua` — builds and sets quickfix lists.
+- `lua/koan/status.lua` — short statusline string helper.
+- `lua/koan/health.lua` — `:checkhealth koan` checks.
 
 ## Tests
 

@@ -3,7 +3,7 @@ local M = {}
 local MAX_RECORDS = 100
 
 function M.path()
-  return vim.fn.stdpath("data") .. "/piwright/history.json"
+  return vim.fn.stdpath("data") .. "/koan/history.json"
 end
 
 function M.load()
@@ -101,7 +101,7 @@ end
 function M.pick(on_choice)
   local records = M.load()
   if #records == 0 then
-    vim.notify("piwright: no saved threads", vim.log.levels.INFO)
+    vim.notify("koan: no saved threads", vim.log.levels.INFO)
     return
   end
 
@@ -110,7 +110,7 @@ function M.pick(on_choice)
   end)
 
   vim.ui.select(records, {
-    prompt = "Piwright history",
+    prompt = "Koan history",
     format_item = format_record,
   }, function(choice)
     if choice and on_choice then

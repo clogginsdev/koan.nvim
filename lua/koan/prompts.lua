@@ -1,4 +1,4 @@
-local decline = require("piwright.decline")
+local decline = require("koan.decline")
 
 local M = {}
 

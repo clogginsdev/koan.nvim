@@ -1,13 +1,13 @@
-local chat = require("piwright.chat")
-local config = require("piwright.config")
-local history = require("piwright.history")
-local prompts = require("piwright.prompts")
-local quickfix = require("piwright.quickfix")
-local sidebar = require("piwright.sidebar")
+local chat = require("koan.chat")
+local config = require("koan.config")
+local history = require("koan.history")
+local prompts = require("koan.prompts")
+local quickfix = require("koan.quickfix")
+local sidebar = require("koan.sidebar")
 
 local M = {}
 
-M.NS = vim.api.nvim_create_namespace("piwright_review")
+M.NS = vim.api.nvim_create_namespace("koan_review")
 
 local REVIEW_QUESTION =
   "Review this file. For each issue give the 1-based line number, a short title, and an explanation written as guiding questions or the concept involved. Never write or rewrite code, never show the fix. Also name one thing that is good. At most 5 notes."
@@ -89,7 +89,7 @@ local function set_signs(bufnr, notes)
     if lnum and lnum >= 1 and lnum <= line_count then
       vim.api.nvim_buf_set_extmark(bufnr, M.NS, lnum - 1, 0, {
         sign_text = "●",
-        sign_hl_group = "PiwrightWarnText",
+        sign_hl_group = "KoanWarnText",
       })
     end
   end
@@ -149,7 +149,7 @@ function M.run(bufnr)
     thread.error = nil
 
     set_signs(bufnr, notes)
-    quickfix.set("Piwright review", quickfix.items(bufnr, notes))
+    quickfix.set("Koan review", quickfix.items(bufnr, notes))
     history.save(thread)
     sidebar.render(thread)
   end)

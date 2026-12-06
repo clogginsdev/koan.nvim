@@ -1,9 +1,9 @@
-local config = require("piwright.config")
-local decline = require("piwright.decline")
-local hints = require("piwright.hints")
-local history = require("piwright.history")
-local prompts = require("piwright.prompts")
-local steps = require("piwright.steps")
+local config = require("koan.config")
+local decline = require("koan.decline")
+local hints = require("koan.hints")
+local history = require("koan.history")
+local prompts = require("koan.prompts")
+local steps = require("koan.steps")
 
 local M = {}
 
@@ -146,8 +146,8 @@ function M.history_messages(thread)
 end
 
 function M.checked_json(thread, messages, name, schema, callback)
-  local subq = require("piwright.subq")
-  local guard = require("piwright.guard")
+  local subq = require("koan.subq")
+  local guard = require("koan.guard")
   local opts = {
     response_format = {
       type = "json_schema",
@@ -188,7 +188,7 @@ function M.start_steps(thread, question, on_update)
   thread.error = nil
   notify(on_update, thread)
 
-  M.checked_json(thread, messages, "piwright_steps", STEPS_SCHEMA, function(err, tbl)
+  M.checked_json(thread, messages, "koan_steps", STEPS_SCHEMA, function(err, tbl)
     if req_id ~= thread._req_id then
       return
     end
@@ -245,8 +245,8 @@ local function send_internal(thread, question, on_update, skip_user_turn, hidden
   local req_mode = thread.mode
   local req_level = thread.hints.level
   local messages = build_messages(thread, req_mode, question)
-  local subq = require("piwright.subq")
-  local guard = require("piwright.guard")
+  local subq = require("koan.subq")
+  local guard = require("koan.guard")
 
   thread._req_id = (thread._req_id or 0) + 1
   local req_id = thread._req_id

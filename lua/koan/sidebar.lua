@@ -1,6 +1,6 @@
-local chat = require("piwright.chat")
-local config = require("piwright.config")
-local transcript = require("piwright.transcript")
+local chat = require("koan.chat")
+local config = require("koan.config")
+local transcript = require("koan.transcript")
 
 local M = {}
 
@@ -8,9 +8,9 @@ local SPINNER = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇",
 local SIDEBAR_FILLCHARS =
   "vert: ,horiz: ,horizup: ,horizdown: ,vertleft: ,vertright: ,verthoriz: ,eob: "
 
-local HL_NS = vim.api.nvim_create_namespace("piwright_sidebar")
-local INPUT_NS = vim.api.nvim_create_namespace("piwright_sidebar_input")
-local AUGROUP = vim.api.nvim_create_augroup("PiwrightSidebar", { clear = true })
+local HL_NS = vim.api.nvim_create_namespace("koan_sidebar")
+local INPUT_NS = vim.api.nvim_create_namespace("koan_sidebar_input")
+local AUGROUP = vim.api.nvim_create_augroup("KoanSidebar", { clear = true })
 
 local transcript_buf = nil
 local input_buf = nil
@@ -22,7 +22,7 @@ local input_placeholder = nil
 local spinner_timer = nil
 local spinner_idx = 1
 
-local function is_piwright_win(win)
+local function is_koan_win(win)
   if not win or not vim.api.nvim_win_is_valid(win) then
     return false
   end
@@ -30,14 +30,14 @@ local function is_piwright_win(win)
     return true
   end
   local buf = vim.api.nvim_win_get_buf(win)
-  return vim.bo[buf].filetype == "piwright"
+  return vim.bo[buf].filetype == "koan"
 end
 
 local function is_normal_code_win(win)
   if not win or not vim.api.nvim_win_is_valid(win) then
     return false
   end
-  if is_piwright_win(win) then
+  if is_koan_win(win) then
     return false
   end
   local cfg = vim.api.nvim_win_get_config(win)
@@ -97,31 +97,31 @@ local function stop_spinner()
 end
 
 local function format_winbar()
-  local left = "%#PiwrightTutor#π %#PiwrightText#piwright  %#PiwrightMuted#coach"
+  local left = "%#KoanTutor#π %#KoanText#koan  %#KoanMuted#coach"
   local right = {}
 
   local current = chat.current
   if current and (current.status == "thinking" or current.status == "streaming") then
-    right[#right + 1] = "%#PiwrightTutor#" .. SPINNER[spinner_idx] .. " " .. current.status
+    right[#right + 1] = "%#KoanTutor#" .. SPINNER[spinner_idx] .. " " .. current.status
   end
 
   local win = M.code_win()
   local code_buf = (win and vim.api.nvim_win_is_valid(win)) and vim.api.nvim_win_get_buf(win) or nil
   if code_buf then
-    local ok_coach, coach = pcall(require, "piwright.coach")
+    local ok_coach, coach = pcall(require, "koan.coach")
     if ok_coach and type(coach) == "table" and type(coach.summary) == "function" then
       local ok_sum, summary = pcall(coach.summary, code_buf)
       if ok_sum and type(summary) == "string" and summary ~= "" then
         local count_text = summary:match("(%d+ open)")
         if count_text then
-          right[#right + 1] = "%#PiwrightGhostSign#◆ %#PiwrightText#" .. count_text
+          right[#right + 1] = "%#KoanGhostSign#◆ %#KoanText#" .. count_text
         end
       end
     end
   end
 
   local tail = current_file_tail(current):gsub("%%", "%%%%")
-  right[#right + 1] = "%#PiwrightMuted#" .. tail
+  right[#right + 1] = "%#KoanMuted#" .. tail
 
   return left .. "%=" .. table.concat(right, "  ")
 end
@@ -177,7 +177,7 @@ local function update_input_extmarks()
       placeholder = "› Ask about " .. current_file_tail(chat.current) .. "…"
     end
     vim.api.nvim_buf_set_extmark(input_buf, INPUT_NS, 0, 0, {
-      virt_text = { { placeholder, "PiwrightMuted" } },
+      virt_text = { { placeholder, "KoanMuted" } },
       virt_text_pos = "overlay",
     })
   end
@@ -185,7 +185,7 @@ local function update_input_extmarks()
   local last_row = math.max(0, #lines - 1)
   vim.api.nvim_buf_set_extmark(input_buf, INPUT_NS, last_row, 0, {
     virt_lines = {
-      { { "<CR> send · <C-s> send in insert · q close", "PiwrightMuted" } },
+      { { "<CR> send · <C-s> send in insert · q close", "KoanMuted" } },
     },
   })
 end
@@ -211,7 +211,7 @@ local function style_code_win(win)
   }
   vim.wo[win].fillchars = append_opt(saved_code_win.fillchars, "vert: ")
   vim.wo[win].winhighlight =
-    append_opt(saved_code_win.winhighlight, "WinSeparator:PiwrightSeparator")
+    append_opt(saved_code_win.winhighlight, "WinSeparator:KoanSeparator")
 end
 
 local function restore_code_win()
@@ -229,10 +229,10 @@ end
 local function apply_win_options(win, is_input)
   if is_input then
     vim.wo[win].winhighlight =
-      "Normal:PiwrightFloat,WinSeparator:PiwrightSeparator,EndOfBuffer:PiwrightNormal"
+      "Normal:KoanFloat,WinSeparator:KoanSeparator,EndOfBuffer:KoanNormal"
   else
     vim.wo[win].winhighlight =
-      "Normal:PiwrightNormal,WinSeparator:PiwrightSeparator,EndOfBuffer:PiwrightNormal,WinBar:PiwrightNormal,WinBarNC:PiwrightNormal"
+      "Normal:KoanNormal,WinSeparator:KoanSeparator,EndOfBuffer:KoanNormal,WinBar:KoanNormal,WinBarNC:KoanNormal"
     vim.wo[win].breakindent = true
   end
   vim.wo[win].fillchars = SIDEBAR_FILLCHARS
@@ -248,7 +248,7 @@ local function setup_buffer_base(buf)
   vim.bo[buf].buftype = "nofile"
   vim.bo[buf].bufhidden = "hide"
   vim.bo[buf].swapfile = false
-  vim.bo[buf].filetype = "piwright"
+  vim.bo[buf].filetype = "koan"
 end
 
 local function jump_from_transcript()
@@ -271,17 +271,17 @@ local function jump_from_transcript()
   vim.api.nvim_win_set_cursor(win, { lnum, 0 })
 
   if coach_num then
-    local coach = require("piwright.coach")
+    local coach = require("koan.coach")
     local item = coach.item_at_cursor()
     if item then
-      require("piwright.coach_float").open(item)
+      require("koan.coach_float").open(item)
     end
   end
 end
 
 local function pick_if_empty(key)
   if not chat.current or #(chat.current.turns or {}) == 0 then
-    require("piwright.picker").choose(key)
+    require("koan.picker").choose(key)
   end
 end
 

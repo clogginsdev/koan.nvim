@@ -1,5 +1,5 @@
 local h = require("helpers")
-local steps = require("piwright.steps")
+local steps = require("koan.steps")
 
 local T = {}
 

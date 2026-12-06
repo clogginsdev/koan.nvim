@@ -1,20 +1,20 @@
-local config = require("piwright.config")
-local layout = require("piwright.layout")
-local sidebar = require("piwright.sidebar")
+local config = require("koan.config")
+local layout = require("koan.layout")
+local sidebar = require("koan.sidebar")
 
 local M = {}
 
-local NS = vim.api.nvim_create_namespace("piwright_coach_float")
-local AUGROUP = vim.api.nvim_create_augroup("PiwrightCoachFloat", { clear = true })
+local NS = vim.api.nvim_create_namespace("koan_coach_float")
+local AUGROUP = vim.api.nvim_create_augroup("KoanCoachFloat", { clear = true })
 local KEYS_PARTS = {
-  { "n", "PiwrightText" },
-  { " hint   ", "PiwrightMuted" },
-  { "s", "PiwrightText" },
-  { " mark solved   ", "PiwrightMuted" },
-  { "d", "PiwrightText" },
-  { " dismiss   ", "PiwrightMuted" },
-  { "q", "PiwrightText" },
-  { " close", "PiwrightMuted" },
+  { "n", "KoanText" },
+  { " hint   ", "KoanMuted" },
+  { "s", "KoanText" },
+  { " mark solved   ", "KoanMuted" },
+  { "d", "KoanText" },
+  { " dismiss   ", "KoanMuted" },
+  { "q", "KoanText" },
+  { " close", "KoanMuted" },
 }
 local KEYS_LINE = "n hint   s mark solved   d dismiss   q close"
 
@@ -77,7 +77,7 @@ function M.close()
   end
   active_win = nil
   if bufnr and vim.api.nvim_buf_is_valid(bufnr) then
-    local coach = require("piwright.coach")
+    local coach = require("koan.coach")
     if coach.buffers[bufnr] then
       coach.render(bufnr, { skip_quickfix = true })
     end
@@ -141,7 +141,7 @@ function M.lines(item, width)
   end
 
   if borderless then
-    add(layout.title_row(title, subtitle, width), "PiwrightFloatTitle", true)
+    add(layout.title_row(title, subtitle, width), "KoanFloatTitle", true)
     add("")
   end
 
@@ -150,26 +150,26 @@ function M.lines(item, width)
   local band_raw = code ~= "" and (ltag .. "  " .. code) or ltag
   local band_text = layout.truncate(band_raw, width)
   local band_row = add(band_text)
-  add_line_hl(band_row, "PiwrightUser")
-  add_hl(band_row, "PiwrightWarnText", 0, math.min(#ltag, #band_text))
+  add_line_hl(band_row, "KoanUser")
+  add_hl(band_row, "KoanWarnText", 0, math.min(#ltag, #band_text))
   if #band_text > #ltag then
-    add_hl(band_row, "PiwrightUser", #ltag, #band_text)
+    add_hl(band_row, "KoanUser", #ltag, #band_text)
   end
   add("")
 
   if item.status == "still_off" then
-    add("What still looks off", "PiwrightWarnText")
+    add("What still looks off", "KoanWarnText")
     for _, line in ipairs(layout.wrap(item.still_off or "", width)) do
-      add(line, "PiwrightText")
+      add(line, "KoanText")
     end
     add("")
-    add("What I expected", "PiwrightText")
+    add("What I expected", "KoanText")
     for _, line in ipairs(layout.wrap(item.expected or "", width)) do
-      add(line, "PiwrightText")
+      add(line, "KoanText")
     end
   else
     for _, line in ipairs(layout.wrap(item.explanation or "", width)) do
-      add(line, "PiwrightText")
+      add(line, "KoanText")
     end
 
     local has_docs = (item.docs_source and item.docs_source ~= "")
@@ -177,25 +177,25 @@ function M.lines(item, width)
       or (item.docs_url and item.docs_url ~= "")
     if has_docs then
       add("")
-      local header_parts = { { "from docs", "PiwrightDocsTag" } }
+      local header_parts = { { "from docs", "KoanDocsTag" } }
       if item.docs_source and item.docs_source ~= "" then
-        header_parts[2] = { "  " .. item.docs_source, "PiwrightMuted" }
+        header_parts[2] = { "  " .. item.docs_source, "KoanMuted" }
       end
       add_parts(header_parts)
 
       if item.docs_quote and item.docs_quote ~= "" then
         for _, line in ipairs(layout.wrap(item.docs_quote, math.max(10, width - 2))) do
-          local row = add("▎ " .. line, "PiwrightDocs", true)
-          add_line_hl(row, "PiwrightDocs")
+          local row = add("▎ " .. line, "KoanDocs", true)
+          add_line_hl(row, "KoanDocs")
         end
       end
       if item.docs_url and item.docs_url ~= "" then
         local uline = layout.truncate("▎ " .. item.docs_url, width)
         local row = add(uline)
-        add_line_hl(row, "PiwrightDocs")
-        add_hl(row, "PiwrightDocs", 0, math.min(#"▎ ", #uline))
+        add_line_hl(row, "KoanDocs")
+        add_hl(row, "KoanDocs", 0, math.min(#"▎ ", #uline))
         if #uline > #"▎ " then
-          add_hl(row, "PiwrightMuted", #"▎ ", #uline)
+          add_hl(row, "KoanMuted", #"▎ ", #uline)
         end
       end
     end
@@ -254,7 +254,7 @@ function M.open(item)
   vim.bo[buf].buftype = "nofile"
   vim.bo[buf].bufhidden = "wipe"
   vim.bo[buf].swapfile = false
-  vim.bo[buf].filetype = "piwright"
+  vim.bo[buf].filetype = "koan"
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   apply_highlights(buf, lines, hls)
   vim.bo[buf].modifiable = false
@@ -280,7 +280,7 @@ function M.open(item)
   active_win = vim.api.nvim_open_win(buf, true, win_cfg)
 
   vim.wo[active_win].winhighlight =
-    "NormalFloat:PiwrightFloat,FloatTitle:PiwrightFloatTitle,FloatFooter:PiwrightMuted"
+    "NormalFloat:KoanFloat,FloatTitle:KoanFloatTitle,FloatFooter:KoanMuted"
   vim.wo[active_win].wrap = true
   vim.wo[active_win].linebreak = true
   vim.wo[active_win].number = false
@@ -291,7 +291,7 @@ function M.open(item)
   vim.wo[active_win].signcolumn = "no"
   vim.wo[active_win].foldcolumn = "0"
 
-  local coach = require("piwright.coach")
+  local coach = require("koan.coach")
   if active_buf and vim.api.nvim_buf_is_valid(active_buf) and coach.buffers[active_buf] then
     coach.render(active_buf, { skip_quickfix = true })
   end

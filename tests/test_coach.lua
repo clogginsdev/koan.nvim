@@ -1,7 +1,7 @@
 local h = require("helpers")
-local coach = require("piwright.coach")
-local coach_float = require("piwright.coach_float")
-local config = require("piwright.config")
+local coach = require("koan.coach")
+local coach_float = require("koan.coach_float")
+local config = require("koan.config")
 
 local T = {}
 
@@ -190,7 +190,7 @@ function T.render_caps_virt_text_at_3_and_quickfix_has_all_5()
   h.eq(with_virt, 3)
 
   local qf = vim.fn.getqflist({ title = 1, items = 1 })
-  h.eq(qf.title, "Piwright coach")
+  h.eq(qf.title, "Koan coach")
   h.eq(#qf.items, 5)
 
   reset_state(buf)
@@ -222,14 +222,14 @@ function T.coach_float_lines_open_and_still_off()
   h.eq(vim.fn.strdisplaywidth(open_lines[1]), 58)
   h.ok(open_lines[1]:find("Something seems off", 1, true))
   h.ok(open_lines[1]:find("L43 · SubQ Savant", 1, true))
-  h.ok(line_has_hl(open_hls, 1, "PiwrightFloatTitle"))
+  h.ok(line_has_hl(open_hls, 1, "KoanFloatTitle"))
   h.eq(open_lines[2], "")
   h.eq(open_lines[3], "L43  if (this.tokens > count) {")
-  h.ok(line_has_hl(open_hls, 3, "PiwrightWarnText"))
-  h.ok(line_has_hl(open_hls, 3, "PiwrightUser"))
+  h.ok(line_has_hl(open_hls, 3, "KoanWarnText"))
+  h.ok(line_has_hl(open_hls, 3, "KoanUser"))
   h.eq(open_lines[#open_lines], "n hint   s mark solved   d dismiss   q close")
-  h.ok(line_has_hl(open_hls, #open_lines, "PiwrightText"))
-  h.ok(line_has_hl(open_hls, #open_lines, "PiwrightMuted"))
+  h.ok(line_has_hl(open_hls, #open_lines, "KoanText"))
+  h.ok(line_has_hl(open_hls, #open_lines, "KoanMuted"))
   local joined = table.concat(open_lines, "\n")
   h.ok(joined:find("from docs  MDN · Greater than (>)", 1, true))
   h.ok(joined:find("▎ https://developer.mozilla.org/en-US/docs/Web/JavaScript", 1, true))
@@ -242,9 +242,9 @@ function T.coach_float_lines_open_and_still_off()
       url_idx = i
     end
   end
-  h.ok(docs_idx ~= nil and line_has_hl(open_hls, docs_idx, "PiwrightDocsTag"))
-  h.ok(url_idx ~= nil and line_has_hl(open_hls, url_idx, "PiwrightDocs"))
-  h.ok(url_idx ~= nil and line_has_hl(open_hls, url_idx, "PiwrightMuted"))
+  h.ok(docs_idx ~= nil and line_has_hl(open_hls, docs_idx, "KoanDocsTag"))
+  h.ok(url_idx ~= nil and line_has_hl(open_hls, url_idx, "KoanDocs"))
+  h.ok(url_idx ~= nil and line_has_hl(open_hls, url_idx, "KoanMuted"))
 
   local still_lines, still_hls = coach_float.lines({
     line = 43,
@@ -267,9 +267,9 @@ function T.coach_float_lines_open_and_still_off()
       exp_idx = i
     end
   end
-  h.ok(off_idx ~= nil and line_has_hl(still_hls, off_idx, "PiwrightWarnText"))
-  h.eq(line_has_hl(still_hls, off_idx, "PiwrightWarn"), false)
-  h.ok(exp_idx ~= nil and line_has_hl(still_hls, exp_idx, "PiwrightText"))
+  h.ok(off_idx ~= nil and line_has_hl(still_hls, off_idx, "KoanWarnText"))
+  h.eq(line_has_hl(still_hls, off_idx, "KoanWarn"), false)
+  h.ok(exp_idx ~= nil and line_has_hl(still_hls, exp_idx, "KoanText"))
   h.eq(still_lines[#still_lines], "n hint   s mark solved   d dismiss   q close")
 
   config.setup({ border = "rounded" })
@@ -360,9 +360,9 @@ function T.dismiss_and_coach_float_open_close()
     local dmarks = vim.api.nvim_buf_get_extmarks(buf, coach.NS, 0, -1, { details = true })
     h.eq(#dmarks, 1, "dismissed line should briefly show confirmation extmark")
     h.eq(vim.trim(dmarks[1][4].sign_text or ""), "·")
-    h.eq(dmarks[1][4].sign_hl_group, "PiwrightGhostStale")
+    h.eq(dmarks[1][4].sign_hl_group, "KoanGhostStale")
     h.eq(dmarks[1][4].virt_text[1][1], "– Dismissed. Won't flag this again this session.")
-    h.eq(dmarks[1][4].virt_text[1][2], "PiwrightGhostStale")
+    h.eq(dmarks[1][4].virt_text[1][2], "KoanGhostStale")
 
     vim.wait(1700, function()
       return #vim.api.nvim_buf_get_extmarks(buf, coach.NS, 0, -1, {}) == 0
@@ -392,10 +392,10 @@ function T.dismiss_and_coach_float_open_close()
 end
 
 function T.coach_hint_sets_scope_and_hidden_prompt()
-  local chat = require("piwright.chat")
-  local history = require("piwright.history")
-  local sidebar = require("piwright.sidebar")
-  local subq = require("piwright.subq")
+  local chat = require("koan.chat")
+  local history = require("koan.history")
+  local sidebar = require("koan.sidebar")
+  local subq = require("koan.subq")
 
   local buf = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "local a = 1", "if tokens > count then" })
@@ -450,7 +450,7 @@ function T.coach_hint_sets_scope_and_hidden_prompt()
 end
 
 function T.solve_still_off_opens_float_before_rendering_why_hint()
-  local subq = require("piwright.subq")
+  local subq = require("koan.subq")
   local buf = vim.api.nvim_create_buf(false, true)
   reset_state(buf)
   local orig_complete = subq.complete

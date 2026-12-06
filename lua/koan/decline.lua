@@ -1,4 +1,4 @@
-local hints = require("piwright.hints")
+local hints = require("koan.hints")
 
 local M = {}
 

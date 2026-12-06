@@ -1,5 +1,5 @@
 local h = require("helpers")
-local hints = require("piwright.hints")
+local hints = require("koan.hints")
 
 local T = {}
 
