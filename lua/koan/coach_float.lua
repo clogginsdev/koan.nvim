@@ -296,21 +296,24 @@ function M.open(item)
     coach.render(active_buf, { skip_quickfix = true })
   end
 
-  local opts = { buffer = buf, silent = true, nowait = true }
-  vim.keymap.set("n", "n", function()
+  local function map(lhs, rhs, desc)
+    vim.keymap.set("n", lhs, rhs, { buffer = buf, silent = true, nowait = true, desc = desc })
+  end
+
+  map("n", function()
     M.close()
     coach.hint(item)
-  end, opts)
-  vim.keymap.set("n", "s", function()
+  end, "Koan: hint for coach note")
+  map("s", function()
     M.close()
     coach.solve(item)
-  end, opts)
-  vim.keymap.set("n", "d", function()
+  end, "Koan: mark coach note solved")
+  map("d", function()
     M.close()
     coach.dismiss(item)
-  end, opts)
-  vim.keymap.set("n", "q", M.close, opts)
-  vim.keymap.set("n", "<Esc>", M.close, opts)
+  end, "Koan: dismiss coach note")
+  map("q", M.close, "Koan: close coach float")
+  map("<Esc>", M.close, "Koan: close coach float")
 
   local win = active_win
   local code_buf = active_buf

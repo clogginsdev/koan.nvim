@@ -40,7 +40,20 @@ require("koan").setup({
   retry_seconds = 20,
   guard = { enabled = true, threshold = 0.5, max_regenerations = 2 },
   review = { every_nth_save = 2, max_visible = 3 },
-  keymaps = true,
+  keymaps = {
+    prefix = "<leader>p",
+    toggle = "p",
+    pick = "h",
+    next = "n",
+    back = "b",
+    review = "r",
+    example = "e",
+    solved = "s",
+    dismiss = "d",
+    why = "w",
+    ask = "a",
+    ask_sidebar = "A",
+  },
   check_on_startup = true,
   user_name = nil,
 })
@@ -48,23 +61,28 @@ require("koan").setup({
 
 ## Keymaps
 
-Enabled when `keymaps = true`. Quickfix navigation uses Neovim's built-in `]q` and `[q`.
+Global keymaps exist only under `keymaps.prefix` (default `"<leader>p"`). Koan never maps bare keys globally.
 
-| Mode | Key | Action |
-| --- | --- | --- |
-| `n` | `<leader>pp` | Toggle sidebar |
-| `n` | `<leader>ph` | Open help-type picker |
-| `n` | `<leader>pn` | Next hint or step |
-| `n` | `<leader>pb` | Previous hint or step |
-| `n` | `<leader>pr` | Review current file |
-| `n` | `<leader>pe` | Explain with a docs example |
-| `n` | `<leader>ps` | Mark Coach Review comment on cursor line as solved |
-| `n` | `<leader>pd` | Dismiss Coach Review comment on cursor line |
-| `n` | `<leader>pw` | Open Coach Review explanation float on cursor line |
-| `x` | `<leader>pa` | Ask about visual selection in float |
-| `x` | `<leader>pA` | Ask about visual selection in sidebar |
+- Change the prefix for all maps: `keymaps = { prefix = "<leader>k" }`
+- Disable an individual map: `keymaps = { review = false }`
+- Disable all global maps: `keymaps = false` (`keymaps = true` uses the defaults)
+- Review notes in the quickfix list use Neovim's built-in `]q` and `[q` (`:cnext` / `:cprevious`); Koan does not remap them.
 
-Inside the sidebar and floats: `q` closes, `r` retries or re-reviews, and `<C-c>` stops an in-flight request.
+| Mode | Default | Config key | Action |
+| --- | --- | --- | --- |
+| `n` | `<leader>pp` | `toggle` | Toggle sidebar |
+| `n` | `<leader>ph` | `pick` | Open help-type picker |
+| `n` | `<leader>pn` | `next` | Next hint or step |
+| `n` | `<leader>pb` | `back` | Previous hint or step |
+| `n` | `<leader>pr` | `review` | Review current file |
+| `n` | `<leader>pe` | `example` | Explain with a docs example |
+| `n` | `<leader>ps` | `solved` | Mark Coach Review comment on cursor line as solved |
+| `n` | `<leader>pd` | `dismiss` | Dismiss Coach Review comment on cursor line |
+| `n` | `<leader>pw` | `why` | Open Coach Review explanation float on cursor line |
+| `x` | `<leader>pa` | `ask` | Ask about visual selection in float |
+| `x` | `<leader>pA` | `ask_sidebar` | Ask about visual selection in sidebar |
+
+Single-letter shortcuts (`q`, `r`, `s`, `n`, `d`, `1`, `2`, `3`) and `<C-o>` in the ask float are buffer-local to Koan's sidebar and floats in normal mode only.
 
 ## Commands
 
@@ -74,7 +92,7 @@ Inside the sidebar and floats: `q` closes, `r` retries or re-reviews, and `<C-c>
 
 ## Health check
 
-Run `:checkhealth koan` to verify `curl`, `SUBQ_API_KEY`, Neovim version, and access to the configured model.
+Run `:checkhealth koan` to verify `curl`, `SUBQ_API_KEY`, Neovim version, keymap conflicts, and access to the configured model.
 
 ## How it stays code-free
 

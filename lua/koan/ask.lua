@@ -534,31 +534,34 @@ function M.open(to_sidebar)
     input_row = input_row,
   }
 
-  local map_opts = { buffer = buf, silent = true, nowait = true }
-  vim.keymap.set({ "n", "i" }, "<CR>", submit_prompt, map_opts)
-  vim.keymap.set("n", "q", function()
+  local function map(mode, lhs, rhs, desc)
+    vim.keymap.set(mode, lhs, rhs, { buffer = buf, silent = true, nowait = true, desc = desc })
+  end
+
+  map({ "n", "i" }, "<CR>", submit_prompt, "Koan: submit question")
+  map("n", "q", function()
     close_float(true)
-  end, map_opts)
-  vim.keymap.set("n", "<Esc>", function()
+  end, "Koan: close ask float")
+  map("n", "<Esc>", function()
     close_float(true)
-  end, map_opts)
-  vim.keymap.set("n", "n", function()
+  end, "Koan: close ask float")
+  map("n", "n", function()
     if state then
       chat.next(state.thread, M.redraw)
     end
-  end, map_opts)
-  vim.keymap.set("n", "r", function()
+  end, "Koan: next hint")
+  map("n", "r", function()
     if state then
       chat.retry(state.thread, M.redraw)
     end
-  end, map_opts)
-  vim.keymap.set("n", "<C-c>", function()
+  end, "Koan: retry request")
+  map("n", "<C-c>", function()
     if state then
       chat.stop(state.thread)
       M.redraw(state.thread)
     end
-  end, map_opts)
-  vim.keymap.set({ "n", "i" }, "<C-o>", move_to_sidebar, map_opts)
+  end, "Koan: stop request")
+  map("n", "<C-o>", move_to_sidebar, "Koan: move thread to sidebar")
 
   vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, {
     group = AUGROUP,

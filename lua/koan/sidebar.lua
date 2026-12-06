@@ -294,29 +294,32 @@ local function ensure_transcript_buf()
   setup_buffer_base(transcript_buf)
   vim.bo[transcript_buf].modifiable = false
 
-  local opts = { buffer = transcript_buf, silent = true, nowait = true }
-  vim.keymap.set("n", "q", M.close, opts)
-  vim.keymap.set("n", "r", function()
+  local function map(lhs, rhs, desc)
+    vim.keymap.set("n", lhs, rhs, { buffer = transcript_buf, silent = true, nowait = true, desc = desc })
+  end
+
+  map("q", M.close, "Koan: close sidebar")
+  map("r", function()
     if chat.current then
       chat.retry(chat.current, M.render)
     end
-  end, opts)
-  vim.keymap.set("n", "<C-c>", function()
+  end, "Koan: retry request")
+  map("<C-c>", function()
     if chat.current then
       chat.stop(chat.current)
       M.render(chat.current)
     end
-  end, opts)
-  vim.keymap.set("n", "<CR>", jump_from_transcript, opts)
-  vim.keymap.set("n", "1", function()
+  end, "Koan: stop request")
+  map("<CR>", jump_from_transcript, "Koan: jump to line")
+  map("1", function()
     pick_if_empty("start")
-  end, opts)
-  vim.keymap.set("n", "2", function()
+  end, "Koan: get started")
+  map("2", function()
     pick_if_empty("stuck")
-  end, opts)
-  vim.keymap.set("n", "3", function()
+  end, "Koan: get a hint")
+  map("3", function()
     pick_if_empty("review")
-  end, opts)
+  end, "Koan: review file")
 
   return transcript_buf
 end
@@ -343,19 +346,22 @@ local function ensure_input_buf()
   setup_buffer_base(input_buf)
   vim.bo[input_buf].modifiable = true
 
-  local opts = { buffer = input_buf, silent = true, nowait = true }
-  vim.keymap.set("n", "<CR>", submit_from_input, opts)
-  vim.keymap.set("i", "<C-s>", function()
+  local function map(mode, lhs, rhs, desc)
+    vim.keymap.set(mode, lhs, rhs, { buffer = input_buf, silent = true, nowait = true, desc = desc })
+  end
+
+  map("n", "<CR>", submit_from_input, "Koan: send message")
+  map("i", "<C-s>", function()
     vim.cmd("stopinsert")
     submit_from_input()
-  end, opts)
-  vim.keymap.set("n", "q", M.close, opts)
-  vim.keymap.set("n", "<C-c>", function()
+  end, "Koan: send message")
+  map("n", "q", M.close, "Koan: close sidebar")
+  map("n", "<C-c>", function()
     if chat.current then
       chat.stop(chat.current)
       M.render(chat.current)
     end
-  end, opts)
+  end, "Koan: stop request")
 
   vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, {
     group = AUGROUP,

@@ -1,4 +1,5 @@
 local config = require("koan.config")
+local koan = require("koan")
 local subq = require("koan.subq")
 
 local M = {}
@@ -24,6 +25,15 @@ function M.check()
     vim.health.ok("Neovim " .. tostring(vim.version()))
   else
     vim.health.warn("Neovim 0.10+ is recommended")
+  end
+
+  for _, conflict in ipairs(koan.keymap_conflicts or {}) do
+    local prev = (conflict.desc and conflict.desc ~= "") and conflict.desc
+      or (conflict.rhs and conflict.rhs ~= "") and conflict.rhs
+      or "<Lua callback>"
+    vim.health.warn(
+      string.format("keymap %s (%s) overwrote existing mapping: %s", conflict.lhs, conflict.mode, prev)
+    )
   end
 
   if not has_curl then

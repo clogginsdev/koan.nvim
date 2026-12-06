@@ -18,8 +18,38 @@ function T.defaults()
   h.eq(opts.retry_seconds, 20)
   h.eq(opts.guard, { enabled = true, threshold = 0.5, max_regenerations = 2 })
   h.eq(opts.review, { every_nth_save = 2, max_visible = 3 })
-  h.eq(opts.keymaps, true)
+  h.eq(opts.keymaps, {
+    prefix = "<leader>p",
+    toggle = "p",
+    pick = "h",
+    next = "n",
+    back = "b",
+    review = "r",
+    example = "e",
+    solved = "s",
+    dismiss = "d",
+    why = "w",
+    ask = "a",
+    ask_sidebar = "A",
+  })
   h.eq(opts.user_name, nil)
+end
+
+function T.keymaps_merge_and_boolean_compat()
+  local custom = config.setup({ keymaps = { prefix = "<leader>k", review = false } })
+  h.eq(custom.keymaps.prefix, "<leader>k")
+  h.eq(custom.keymaps.toggle, "p")
+  h.eq(custom.keymaps.review, false)
+  h.eq(config.defaults.keymaps.prefix, "<leader>p", "defaults must not be mutated")
+  h.eq(config.defaults.keymaps.review, "r", "defaults must not be mutated")
+
+  local enabled = config.setup({ keymaps = true })
+  h.eq(enabled.keymaps, config.defaults.keymaps)
+
+  local disabled = config.setup({ keymaps = false })
+  h.eq(disabled.keymaps, false)
+
+  config.setup()
 end
 
 function T.merge_preserves_unspecified_nested_defaults()

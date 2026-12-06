@@ -14,6 +14,7 @@ local subq = require("koan.subq")
 local M = {}
 
 M.status = status.get
+M.keymap_conflicts = {}
 
 local SUBCOMMANDS = {
   "toggle",
@@ -145,51 +146,156 @@ local function dispatch(sub, cmd)
   end
 end
 
+local KEYMAP_SPECS = {
+  {
+    key = "toggle",
+    mode = "n",
+    desc = "Koan: toggle sidebar",
+    rhs = function()
+      dispatch("toggle")
+    end,
+  },
+  {
+    key = "pick",
+    mode = "n",
+    desc = "Koan: pick help",
+    rhs = function()
+      dispatch("pick")
+    end,
+  },
+  {
+    key = "next",
+    mode = "n",
+    desc = "Koan: next hint or step",
+    rhs = function()
+      dispatch("next")
+    end,
+  },
+  {
+    key = "back",
+    mode = "n",
+    desc = "Koan: previous hint or step",
+    rhs = function()
+      dispatch("back")
+    end,
+  },
+  {
+    key = "review",
+    mode = "n",
+    desc = "Koan: review file",
+    rhs = function()
+      dispatch("review")
+    end,
+  },
+  {
+    key = "example",
+    mode = "n",
+    desc = "Koan: docs example",
+    rhs = function()
+      dispatch("example")
+    end,
+  },
+  {
+    key = "solved",
+    mode = "n",
+    desc = "Koan: mark coach note solved",
+    rhs = function()
+      dispatch("solved")
+    end,
+  },
+  {
+    key = "dismiss",
+    mode = "n",
+    desc = "Koan: dismiss coach note",
+    rhs = function()
+      dispatch("dismiss")
+    end,
+  },
+  {
+    key = "why",
+    mode = "n",
+    desc = "Koan: explain coach note",
+    rhs = function()
+      dispatch("why")
+    end,
+  },
+  {
+    key = "ask",
+    mode = "x",
+    desc = "Koan: ask about selection",
+    rhs = ":<C-u>lua require('koan.ask').open(false)<CR>",
+  },
+  {
+    key = "ask_sidebar",
+    mode = "x",
+    desc = "Koan: ask about selection in sidebar",
+    rhs = ":<C-u>lua require('koan.ask').open(true)<CR>",
+  },
+}
+
+local applied_keymaps = {}
+
+local function is_own_map(existing, entry)
+  if type(existing) ~= "table" or next(existing) == nil then
+    return false
+  end
+  if (existing.buffer or 0) ~= 0 then
+    return false
+  end
+  if type(entry.rhs) == "function" then
+    return existing.callback == entry.rhs
+  end
+  return existing.rhs == entry.rhs
+end
+
+local function clear_keymaps()
+  for _, entry in ipairs(applied_keymaps) do
+    local existing = vim.fn.maparg(entry.lhs, entry.mode, false, true)
+    if is_own_map(existing, entry) then
+      pcall(vim.keymap.del, entry.mode, entry.lhs)
+    end
+  end
+  applied_keymaps = {}
+end
+
 local function setup_keymaps()
-  local function map(mode, lhs, rhs, desc)
-    vim.keymap.set(mode, lhs, rhs, { silent = true, desc = desc })
+  clear_keymaps()
+  M.keymap_conflicts = {}
+
+  local km = config.options.keymaps
+  if km == true then
+    km = config.defaults.keymaps
+  end
+  if type(km) ~= "table" then
+    return
   end
 
-  map("n", "<leader>pp", function()
-    dispatch("toggle")
-  end, "Koan: toggle sidebar")
-  map("n", "<leader>ph", function()
-    dispatch("pick")
-  end, "Koan: pick help")
-  map("n", "<leader>pn", function()
-    dispatch("next")
-  end, "Koan: next hint or step")
-  map("n", "<leader>pb", function()
-    dispatch("back")
-  end, "Koan: previous hint or step")
-  map("n", "<leader>pr", function()
-    dispatch("review")
-  end, "Koan: review file")
-  map("n", "<leader>pe", function()
-    dispatch("example")
-  end, "Koan: docs example")
-  map("n", "<leader>ps", function()
-    dispatch("solved")
-  end, "Koan: mark coach note solved")
-  map("n", "<leader>pd", function()
-    dispatch("dismiss")
-  end, "Koan: dismiss coach note")
-  map("n", "<leader>pw", function()
-    dispatch("why")
-  end, "Koan: explain coach note")
+  local prefix = km.prefix
+  if type(prefix) ~= "string" or prefix == "" then
+    return
+  end
 
-  map(
-    "x",
-    "<leader>pa",
-    ":<C-u>lua require('koan.ask').open(false)<CR>",
-    "Koan: ask about selection"
-  )
-  map(
-    "x",
-    "<leader>pA",
-    ":<C-u>lua require('koan.ask').open(true)<CR>",
-    "Koan: ask about selection in sidebar"
-  )
+  for _, spec in ipairs(KEYMAP_SPECS) do
+    local suffix = km[spec.key]
+    if type(suffix) == "string" and suffix ~= "" then
+      local lhs = prefix .. suffix
+      local existing = vim.fn.maparg(lhs, spec.mode, false, true)
+      if type(existing) == "table" and next(existing) ~= nil and (existing.buffer or 0) == 0 then
+        M.keymap_conflicts[#M.keymap_conflicts + 1] = {
+          lhs = lhs,
+          mode = spec.mode,
+          desc = existing.desc,
+          rhs = existing.rhs,
+        }
+      end
+      vim.keymap.set(spec.mode, lhs, spec.rhs, { silent = true, desc = spec.desc })
+      applied_keymaps[#applied_keymaps + 1] = {
+        mode = spec.mode,
+        lhs = lhs,
+        rhs = spec.rhs,
+      }
+    end
+  end
 end
 
 function M.setup(opts)
@@ -208,9 +314,7 @@ function M.setup(opts)
     end,
   })
 
-  if config.options.keymaps then
-    setup_keymaps()
-  end
+  setup_keymaps()
 
   local group = vim.api.nvim_create_augroup("koan", { clear = true })
   vim.api.nvim_create_autocmd({ "BufEnter", "BufReadPost" }, {

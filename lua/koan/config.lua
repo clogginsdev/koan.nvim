@@ -14,7 +14,20 @@ M.defaults = {
   retry_seconds = 20,
   guard = { enabled = true, threshold = 0.5, max_regenerations = 2 },
   review = { every_nth_save = 2, max_visible = 3 },
-  keymaps = true,
+  keymaps = {
+    prefix = "<leader>p",
+    toggle = "p",
+    pick = "h",
+    next = "n",
+    back = "b",
+    review = "r",
+    example = "e",
+    solved = "s",
+    dismiss = "d",
+    why = "w",
+    ask = "a",
+    ask_sidebar = "A",
+  },
   check_on_startup = true,
   user_name = nil,
 }
@@ -22,7 +35,13 @@ M.defaults = {
 M.options = vim.deepcopy(M.defaults)
 
 function M.setup(opts)
-  M.options = vim.tbl_deep_extend("force", vim.deepcopy(M.defaults), opts or {})
+  local merged = vim.tbl_deep_extend("force", vim.deepcopy(M.defaults), opts or {})
+  if opts and opts.keymaps == true then
+    merged.keymaps = vim.deepcopy(M.defaults.keymaps)
+  elseif opts and opts.keymaps == false then
+    merged.keymaps = false
+  end
+  M.options = merged
   if M.options.reasoning_effort == "none" then
     M.options.reasoning_effort = nil
     vim.notify(
