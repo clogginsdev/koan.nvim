@@ -2,6 +2,7 @@ local chat = require("koan.chat")
 local config = require("koan.config")
 local prompts = require("koan.prompts")
 local quickfix = require("koan.quickfix")
+local search = require("koan.search")
 local sidebar = require("koan.sidebar")
 
 local M = {}
@@ -395,17 +396,21 @@ function M.on_save(bufnr)
     .. "docs_source (official docs or MDN first, e.g. 'MDN · Greater than (>)'), "
     .. "docs_quote (a short quote from those docs), docs_url. Return an empty list when nothing is wrong."
 
+  local filetype = vim.bo[bufnr].filetype or ""
   local messages = prompts.messages({
     path = file,
-    filetype = vim.bo[bufnr].filetype or "",
+    filetype = filetype,
     text = current_text,
     history = {},
     mode = "ask",
     question = question,
   })
 
-  chat.checked_json({ bufnr = bufnr, file = file }, messages, "koan_coach", M.SCAN_SCHEMA, function(err, result)
-    if err or not vim.api.nvim_buf_is_valid(bufnr) then
+  s._scan_id = (s._scan_id or 0) + 1
+  local scan_id = s._scan_id
+
+  local function finish_scan(verified_issues)
+    if scan_id ~= s._scan_id or not vim.api.nvim_buf_is_valid(bufnr) then
       return
     end
 
@@ -422,7 +427,7 @@ function M.on_save(bufnr)
     s.items = kept
 
     local latest_lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
-    M.add_issues(s, file, result.issues or {}, latest_lines)
+    M.add_issues(s, file, verified_issues, latest_lines)
     s.snapshot = current_text
     M.render(bufnr)
 
@@ -461,6 +466,53 @@ function M.on_save(bufnr)
         string.format("π coach review: %d open · ]q next · :copen list", open_count),
         vim.log.levels.INFO
       )
+    end
+  end
+
+  chat.checked_json({ bufnr = bufnr, file = file }, messages, "koan_coach", M.SCAN_SCHEMA, function(err, result)
+    if err or scan_id ~= s._scan_id or not vim.api.nvim_buf_is_valid(bufnr) then
+      return
+    end
+
+    local issues = result.issues or {}
+    if #issues == 0 then
+      finish_scan({})
+      return
+    end
+
+    local verified = {}
+    local remaining = #issues
+    local finished = false
+    for i, issue in ipairs(issues) do
+      local copy = vim.deepcopy(issue)
+      local source = vim.trim(copy.docs_source or "")
+      local short = vim.trim(copy.short or "")
+      local topic = source ~= "" and source or short
+      local model_url = vim.trim(copy.docs_url or "")
+      search.lookup({
+        topic = topic,
+        filetype = filetype,
+        url = model_url ~= "" and model_url or nil,
+        title = source ~= "" and source or nil,
+      }, function(hit)
+        if hit and hit.url then
+          copy.docs_url = hit.url
+          if source == "" and hit.title and hit.title ~= "" then
+            copy.docs_source = hit.title
+          end
+          if vim.trim(copy.docs_quote or "") == "" and hit.highlight and hit.highlight ~= "" then
+            copy.docs_quote = hit.highlight
+          end
+        else
+          copy.docs_url = ""
+        end
+        verified[i] = copy
+        remaining = remaining - 1
+        if remaining == 0 and not finished then
+          finished = true
+          finish_scan(verified)
+        end
+      end)
     end
   end)
 end

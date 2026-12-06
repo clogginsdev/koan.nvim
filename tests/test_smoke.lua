@@ -5,6 +5,7 @@ local history = require("koan.history")
 local koan = require("koan")
 local sidebar = require("koan.sidebar")
 local provider = require("koan.provider")
+local search = require("koan.search")
 
 local T = {}
 
@@ -13,6 +14,7 @@ function T.setup_commands_toggle_and_keymaps()
   local orig_complete = provider.complete
   local orig_decide = provider.decide
   local orig_check_models = provider.check_models
+  local orig_lookup = search.lookup
   local orig_notify = vim.notify
   local orig_select = vim.ui.select
   local orig_history_path = history.path
@@ -41,6 +43,9 @@ function T.setup_commands_toggle_and_keymaps()
   end
   provider.check_models = function(cb)
     cb(true, "subq-savant-1.4 is available")
+  end
+  search.lookup = function(opts, cb)
+    cb(opts.url and { url = opts.url, title = opts.title } or nil)
   end
   vim.notify = function() end
 
@@ -105,6 +110,7 @@ function T.setup_commands_toggle_and_keymaps()
   provider.complete = orig_complete
   provider.decide = orig_decide
   provider.check_models = orig_check_models
+  search.lookup = orig_lookup
   vim.notify = orig_notify
   vim.ui.select = orig_select
   history.path = orig_history_path
@@ -120,6 +126,7 @@ function T.coach_flow_on_save()
   local coach = require("koan.coach")
   local orig_complete = provider.complete
   local orig_decide = provider.decide
+  local orig_lookup = search.lookup
   local orig_notify = vim.notify
   local solved = false
 
@@ -140,6 +147,9 @@ function T.coach_flow_on_save()
   end
   provider.decide = function(_, _, _, _, cb)
     cb(nil, 0.0)
+  end
+  search.lookup = function(opts, cb)
+    cb(opts.url and { url = opts.url, title = opts.title } or nil)
   end
   vim.notify = function() end
 
@@ -196,6 +206,7 @@ function T.coach_flow_on_save()
 
   provider.complete = orig_complete
   provider.decide = orig_decide
+  search.lookup = orig_lookup
   vim.notify = orig_notify
   if not ok then
     error(err)

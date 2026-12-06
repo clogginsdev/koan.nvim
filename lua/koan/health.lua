@@ -1,6 +1,7 @@
 local config = require("koan.config")
 local koan = require("koan")
 local provider = require("koan.provider")
+local search = require("koan.search")
 
 local M = {}
 
@@ -21,6 +22,19 @@ function M.check()
     vim.health.warn(env_name .. " is not set (optional for local providers)")
   else
     vim.health.warn("no API key configured (optional for local providers)")
+  end
+
+  local search_cfg = config.options.search or {}
+  local search_env = search_cfg.api_key_env
+  if search.enabled() then
+    vim.health.ok("docs search is on (Exa)")
+  else
+    local report = vim.health.info or vim.health.ok
+    if search_cfg.provider == "exa" and type(search_env) == "string" and search_env ~= "" then
+      report("docs search is off (no " .. search_env .. ")")
+    else
+      report("docs search is off")
+    end
   end
 
   if vim.fn.has("nvim-0.10") == 1 then

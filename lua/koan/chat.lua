@@ -3,6 +3,7 @@ local decline = require("koan.decline")
 local hints = require("koan.hints")
 local history = require("koan.history")
 local prompts = require("koan.prompts")
+local search = require("koan.search")
 local steps = require("koan.steps")
 
 local M = {}
@@ -296,20 +297,58 @@ local function send_internal(thread, question, on_update, skip_user_turn, hidden
       return
     end
 
-    thread.handle = nil
-    thread.error = nil
-    thread.status = "idle"
-    local turn = {
-      role = "assistant",
-      content = text,
-      time = os.time(),
-    }
-    if req_mode == "stuck" then
-      turn.level = req_level
+    local plain = (text or "")
+      :gsub("%[([^%]\n]+)%]%(https?://[^%s%)\n]+%)", "%1")
+      :gsub("<https?://[^%s>\n]+>", "")
+      :gsub("https?://%S+", "")
+    plain = vim.trim(plain:gsub("%s+", " "))
+    local base = ""
+    if thread.steps and thread.steps.items and thread.steps.current then
+      local cur = thread.steps.items[thread.steps.current]
+      if cur and type(cur.title) == "string" and vim.trim(cur.title) ~= "" then
+        base = vim.trim(cur.title)
+      end
     end
-    thread.turns[#thread.turns + 1] = turn
-    history.save(thread)
-    notify(on_update, thread)
+    if base == "" and plain ~= "" then
+      base = plain:sub(1, 80)
+    end
+    if base == "" and type(thread.last_question) == "string" and vim.trim(thread.last_question) ~= "" then
+      base = vim.trim(thread.last_question):sub(1, 80)
+    end
+    if base == "" and thread.hints then
+      base = hints.label(thread.hints.level)
+    end
+    local ft = vim.trim(thread.filetype or "")
+    local topic = base
+    if ft ~= "" and topic ~= "" and not topic:lower():find(ft:lower(), 1, true) then
+      topic = topic .. " " .. ft
+    elseif topic == "" then
+      topic = ft
+    end
+
+    search.verify_text(text, {
+      topic = topic,
+      filetype = ft,
+      always_search = req_mode == "example",
+    }, function(final_text)
+      if req_id ~= thread._req_id then
+        return
+      end
+      thread.handle = nil
+      thread.error = nil
+      thread.status = "idle"
+      local turn = {
+        role = "assistant",
+        content = final_text,
+        time = os.time(),
+      }
+      if req_mode == "stuck" then
+        turn.level = req_level
+      end
+      thread.turns[#thread.turns + 1] = turn
+      history.save(thread)
+      notify(on_update, thread)
+    end)
   end)
 end
 

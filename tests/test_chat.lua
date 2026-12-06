@@ -303,4 +303,91 @@ function T.example_restores_mode_and_stop_marks_stopped()
   vim.api.nvim_buf_delete(buf, { force = true })
 end
 
+function T.example_and_hint_link_verification()
+  local search = require("koan.search")
+  local orig_lookup = search.lookup
+  local buf = make_buf(nil, { "local s = string.format('%d', x)" }, "lua")
+
+  local ok, err = pcall(function()
+    local lookup_calls = {}
+    search.lookup = function(opts, cb)
+      lookup_calls[#lookup_calls + 1] = opts
+      if opts.url == "https://www.lua.org/manual/5.4/manual.html#pdf-string.format" then
+        cb({ url = opts.url })
+      elseif opts.url == "https://dead.example/lua" then
+        cb({ url = "https://www.lua.org/manual/5.4/manual.html#pdf-string.format" })
+      elseif opts.url == "https://unverified.example/none" then
+        cb(nil)
+      elseif opts.url == nil then
+        cb({ url = "https://www.lua.org/manual/5.4/manual.html#pdf-string.format" })
+      else
+        cb(nil)
+      end
+    end
+
+    local replies = {
+      "Check https://www.lua.org/manual/5.4/manual.html#pdf-string.format for specifiers.",
+      "See [Lua docs](https://dead.example/lua) for format specifiers.",
+      "Format strings use percent placeholders.",
+      "See [broken](https://unverified.example/none) and https://unverified.example/none.",
+      "Think about what format returns.",
+      "Compare with https://unverified.example/none when tracing.",
+    }
+    local idx = 0
+
+    with_stubs({
+      stream = function(_, handlers)
+        idx = idx + 1
+        handlers.on_done(replies[idx])
+        return { stop = function() end }
+      end,
+      guard_run = passthrough_guard,
+    }, function()
+      local t1 = chat.new_thread(buf, { mode = "stuck" })
+      chat.example(t1, function() end)
+      h.eq(
+        t1.turns[1].content,
+        "Check https://www.lua.org/manual/5.4/manual.html#pdf-string.format for specifiers."
+      )
+
+      local t2 = chat.new_thread(buf, { mode = "stuck" })
+      chat.example(t2, function() end)
+      h.eq(
+        t2.turns[1].content,
+        "See [Lua docs](https://www.lua.org/manual/5.4/manual.html#pdf-string.format) for format specifiers."
+      )
+
+      local t3 = chat.new_thread(buf, { mode = "stuck" })
+      chat.example(t3, function() end)
+      h.eq(
+        t3.turns[1].content,
+        "Format strings use percent placeholders.\n\nhttps://www.lua.org/manual/5.4/manual.html#pdf-string.format"
+      )
+
+      local t4 = chat.new_thread(buf, { mode = "stuck" })
+      chat.example(t4, function() end)
+      h.eq(t4.turns[1].content:find("https?://"), nil, "unverified URLs must be stripped")
+      h.ok(t4.turns[1].content:find("broken", 1, true) ~= nil)
+
+      local before_hint_no_url = #lookup_calls
+      local t5 = chat.new_thread(buf, { mode = "stuck" })
+      chat.send(t5, "why?", function() end)
+      h.eq(#lookup_calls, before_hint_no_url, "normal hint without URL must not start a search")
+      h.eq(t5.turns[2].content, "Think about what format returns.")
+
+      local t6 = chat.new_thread(buf, { mode = "stuck" })
+      chat.send(t6, "why?", function() end)
+      h.eq(#lookup_calls, before_hint_no_url + 1, "hint with URL must run lookup")
+      h.eq(t6.turns[2].content:find("https?://"), nil, "unverified URL in hint must be stripped")
+      h.eq(t6.turns[2].content, "Compare with when tracing.")
+    end)
+  end)
+
+  search.lookup = orig_lookup
+  vim.api.nvim_buf_delete(buf, { force = true })
+  if not ok then
+    error(err)
+  end
+end
+
 return T

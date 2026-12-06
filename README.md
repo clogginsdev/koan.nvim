@@ -44,6 +44,28 @@ require("koan").setup({
   retry_seconds = 20,
   guard = { enabled = true, threshold = 0.5, max_regenerations = 2 },
   review = { every_nth_save = 2, max_visible = 3 },
+  search = {
+    provider = "exa",
+    api_key_env = "EXA_API_KEY",
+    trusted = {
+      lua = { "www.lua.org/manual", "neovim.io/doc" },
+      vim = { "neovim.io/doc", "www.lua.org/manual" },
+      javascript = { "developer.mozilla.org" },
+      javascriptreact = { "developer.mozilla.org", "react.dev/reference" },
+      typescript = { "developer.mozilla.org", "www.typescriptlang.org/docs" },
+      typescriptreact = { "developer.mozilla.org", "www.typescriptlang.org/docs", "react.dev/reference" },
+      python = { "docs.python.org" },
+      html = { "developer.mozilla.org" },
+      css = { "developer.mozilla.org" },
+      rust = { "doc.rust-lang.org" },
+      go = { "pkg.go.dev", "go.dev/doc" },
+      c = { "en.cppreference.com/w/c" },
+      cpp = { "en.cppreference.com/w/cpp" },
+      ruby = { "docs.ruby-lang.org" },
+      sh = { "www.gnu.org/software/bash/manual" },
+      bash = { "www.gnu.org/software/bash/manual" },
+    },
+  },
   keymaps = {
     prefix = "<leader>p",
     toggle = "p",
@@ -152,9 +174,27 @@ Single-letter shortcuts (`q`, `r`, `s`, `n`, `d`, `1`, `2`, `3`) and `<C-o>` in 
 
 `toggle`, `pick`, `ask`, `ask_sidebar`, `next`, `back`, `review`, `example`, `solved`, `dismiss`, `why`, `history`, `stop`, `retry`.
 
+## Official docs links
+
+Koan only shows a documentation link after it matches the filetype's `search.trusted` allowlist (domain plus optional path prefix, no scheme) and responds with a live 2xx or 3xx `HEAD`/`GET` check. Unverified, untrusted, or dead URLs are cleared from coach notes and stripped from chat replies.
+
+Exa search (`search.provider = "exa"`, `search.api_key_env = "EXA_API_KEY"`) is optional. When the key is set, Koan falls back to Exa restricted to `search.trusted` when a model URL is missing, untrusted, or dead, and verifies the hit before showing it. Without a key, Exa search is skipped silently and trusted live URLs from the model can still be used. Verified results are cached under `stdpath("cache")/koan`.
+
+Add filetypes in `setup()` without replacing the built-in entries:
+
+```lua
+require("koan").setup({
+  search = {
+    trusted = {
+      zig = { "ziglang.org/documentation" },
+    },
+  },
+})
+```
+
 ## Health check
 
-Run `:checkhealth koan` to verify `curl`, API key configuration (warned if missing, since local providers do not need one), Neovim version, keymap conflicts, and `GET {base_url}/models` for the configured model (warned if unlisted or unsupported).
+Run `:checkhealth koan` to verify `curl`, API key configuration (warned if missing, since local providers do not need one), docs search status, Neovim version, keymap conflicts, and `GET {base_url}/models` for the configured model (warned if unlisted or unsupported).
 
 ## How it stays code-free
 
@@ -172,6 +212,7 @@ Because of this check, a reply shows up once it is complete and checked. While i
 - `lua/koan/config.lua` — default options, provider helpers, and `setup()` merge.
 - `lua/koan/highlights.lua` — highlight group definitions (`default = true`).
 - `lua/koan/provider.lua` — HTTP adapter for OpenAI-compatible chat completions, structured JSON, models, and SubQ Snap decisions.
+- `lua/koan/search.lua` — trusted docs allowlist, HEAD/GET link verification, optional Exa search, and cache.
 - `lua/koan/sse.lua` — pure server-sent-events parser for streaming replies.
 - `lua/koan/prompts.lua` — system prompt, context trimming, and cache-friendly message list builder.
 - `lua/koan/guard.lua` — no-code guardrail (SubQ Snap or yes/no model check) and regeneration loop.

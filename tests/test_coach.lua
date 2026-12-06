@@ -503,4 +503,89 @@ function T.solve_still_off_opens_float_before_rendering_why_hint()
   end
 end
 
+function T.on_save_verifies_docs_links_before_rendering()
+  local provider = require("koan.provider")
+  local search = require("koan.search")
+  local buf = vim.api.nvim_create_buf(false, true)
+  reset_state(buf)
+  vim.bo[buf].filetype = "lua"
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "local a = 1", "local b = 2", "local c = 3" })
+
+  local orig_complete = provider.complete
+  local orig_lookup = search.lookup
+  local orig_notify = vim.notify
+  vim.notify = function() end
+  config.setup({ guard = { enabled = false }, review = { every_nth_save = 1, max_visible = 3 } })
+
+  provider.complete = function(_, _, cb)
+    cb(
+      nil,
+      vim.json.encode({
+        issues = {
+          {
+            line = 1,
+            short = "Check format.",
+            explanation = "Check specifier.",
+            docs_source = "",
+            docs_quote = "",
+            docs_url = "https://bad.example/dead",
+          },
+          {
+            line = 2,
+            short = "Check pairs.",
+            explanation = "Order is unspecified.",
+            docs_source = "Lua manual · pairs",
+            docs_quote = "The order is not specified.",
+            docs_url = "https://bad.example/nope",
+          },
+        },
+      })
+    )
+  end
+
+  local pending = {}
+  local seen_topics = {}
+  search.lookup = function(opts, cb)
+    seen_topics[#seen_topics + 1] = opts
+    pending[#pending + 1] = { opts = opts, cb = cb }
+  end
+
+  local ok, err = pcall(function()
+    coach.on_save(buf)
+    h.eq(#pending, 2, "lookup should start for every issue")
+    h.eq(#coach.state(buf).items, 0, "issues must not render before lookups finish")
+    h.eq(seen_topics[1].topic, "Check format.")
+    h.eq(seen_topics[1].filetype, "lua")
+    h.eq(seen_topics[2].topic, "Lua manual · pairs")
+
+    pending[1].cb({
+      url = "https://www.lua.org/manual/5.4/manual.html#pdf-string.format",
+      title = "Lua 5.4 Reference Manual",
+      highlight = "Returns a formatted version of its arguments.",
+    })
+    h.eq(#coach.state(buf).items, 0, "must wait for all lookups before rendering")
+
+    pending[2].cb(nil)
+    local items = coach.state(buf).items
+    h.eq(#items, 2)
+    h.eq(items[1].docs_url, "https://www.lua.org/manual/5.4/manual.html#pdf-string.format")
+    h.eq(items[1].docs_source, "Lua 5.4 Reference Manual")
+    h.eq(items[1].docs_quote, "Returns a formatted version of its arguments.")
+
+    h.eq(items[2].docs_url, "", "unverified url must be cleared when lookup returns nil")
+    h.eq(items[2].docs_source, "Lua manual · pairs", "source kept when url cleared")
+    h.eq(items[2].docs_quote, "The order is not specified.", "quote kept when url cleared")
+  end)
+
+  provider.complete = orig_complete
+  search.lookup = orig_lookup
+  vim.notify = orig_notify
+  reset_state(buf)
+  config.setup()
+  vim.api.nvim_buf_delete(buf, { force = true })
+  if not ok then
+    error(err)
+  end
+end
+
 return T
