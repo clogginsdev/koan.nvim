@@ -60,6 +60,41 @@ function T.chat_body_unknown_model_sends_only_standard_fields()
   h.eq(body.reasoning_effort, nil)
   h.eq(body.temperature, nil)
   h.eq(body.response_format, nil)
+  h.eq(body.max_completion_tokens, nil)
+  config.setup()
+end
+
+function T.chat_body_luna_models_use_max_completion_tokens()
+  local messages = { { role = "user", content = "hi" } }
+  for _, model in ipairs({ "gpt-6-luna", "gpt-5.6-luna" }) do
+    config.setup({
+      provider = {
+        base_url = "https://api.openai.com/v1",
+        model = model,
+        api_key_env = "OPENAI_API_KEY",
+      },
+    })
+    local body = provider.chat_body(messages)
+    h.eq(sorted_keys(body), { "max_completion_tokens", "messages", "model", "stream" })
+    h.eq(body.max_completion_tokens, 4096)
+    h.eq(body.max_tokens, nil)
+
+    local override = provider.chat_body(messages, { max_tokens = 512 })
+    h.eq(override.max_completion_tokens, 512)
+    h.eq(override.max_tokens, nil)
+  end
+
+  config.setup({
+    provider = {
+      base_url = "https://api.openai.com/v1",
+      model = "gpt-4o-mini",
+      api_key_env = "OPENAI_API_KEY",
+    },
+  })
+  local normal = provider.chat_body(messages)
+  h.eq(sorted_keys(normal), { "max_tokens", "messages", "model", "stream" })
+  h.eq(normal.max_tokens, 4096)
+  h.eq(normal.max_completion_tokens, nil)
   config.setup()
 end
 

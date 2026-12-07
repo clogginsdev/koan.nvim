@@ -195,15 +195,17 @@ function T.non_subq_routes_to_yes_no_complete_and_blocks_on_error_or_garbage()
   local decide_calls = 0
   local complete_calls = 0
   local captured_msgs = nil
+  local captured_opts = nil
   local next_err, next_answer = nil, "no"
 
   with_stubs({
     decide = function()
       decide_calls = decide_calls + 1
     end,
-    complete = function(msgs, _, cb)
+    complete = function(msgs, opts, cb)
       complete_calls = complete_calls + 1
       captured_msgs = msgs
+      captured_opts = opts
       cb(next_err, next_answer)
     end,
   }, function()
@@ -215,6 +217,7 @@ function T.non_subq_routes_to_yes_no_complete_and_blocks_on_error_or_garbage()
     end)
     h.eq(decide_calls, 0)
     h.eq(complete_calls, 1)
+    h.eq(captured_opts.max_tokens, 512)
     h.ok(captured_msgs[1].content:find(guard.INSTRUCTIONS, 1, true) ~= nil)
     h.eq(got_err, nil)
     h.eq(got_text, ACCEPT_QUESTION)
@@ -262,6 +265,33 @@ function T.non_subq_routes_to_yes_no_complete_and_blocks_on_error_or_garbage()
     h.eq(decide_calls, 0)
     h.eq(got_err, nil)
     h.eq(got_text, guard.HOLD_BACK)
+  end)
+end
+
+function T.yes_no_guard_passes_max_tokens_512()
+  config.setup({
+    provider = {
+      base_url = "https://api.openai.com/v1",
+      model = "gpt-6-luna",
+      api_key_env = "OPENAI_API_KEY",
+    },
+    guard = { enabled = true, threshold = 0.5, max_regenerations = 1 },
+  })
+
+  local captured_opts = nil
+  with_stubs({
+    complete = function(_, opts, cb)
+      captured_opts = opts
+      cb(nil, "no")
+    end,
+  }, function()
+    local got_err, is_code
+    guard.check(ACCEPT_QUESTION, "file ctx", function(err, flagged)
+      got_err, is_code = err, flagged
+    end)
+    h.eq(got_err, nil)
+    h.eq(is_code, false)
+    h.eq(captured_opts.max_tokens, 512)
   end)
 end
 

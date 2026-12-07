@@ -5,6 +5,8 @@ local M = {}
 
 local MODEL_QUIRKS = {
   { prefix = "subq-savant", no_temperature = true, reasoning_effort = true },
+  { prefix = "gpt-5.6-luna", max_completion_tokens = true },
+  { prefix = "gpt-6-luna", max_completion_tokens = true },
 }
 
 local ALLOWED_EFFORT = { low = true, high = true, max = true }
@@ -111,13 +113,18 @@ function M.chat_body(messages, opts)
   opts = opts or {}
   local p = config.options.provider
   local model = p.model
+  local limit = opts.max_tokens or p.max_tokens
   local body = {
     model = model,
     messages = messages,
     stream = opts.stream == true,
-    max_tokens = opts.max_tokens or p.max_tokens,
   }
   local quirks = model_quirks(model)
+  if quirks and quirks.max_completion_tokens then
+    body.max_completion_tokens = limit
+  else
+    body.max_tokens = limit
+  end
   if quirks then
     if quirks.no_temperature then
       body.temperature = nil

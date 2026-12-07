@@ -51,30 +51,46 @@ end
 
 function T.trusted_matching_and_normalizing()
   config.setup()
-  h.eq(search.trusted_for("lua"), { "www.lua.org/manual", "neovim.io/doc" })
+  h.eq(search.trusted_for("lua"), {
+    "www.lua.org/manual/5.4",
+    "www.lua.org/manual/5.5",
+    "lua.org/manual/5.4",
+    "lua.org/manual/5.5",
+  })
+  h.eq(search.trusted_for("vim"), { "neovim.io/doc", "www.lua.org/manual" })
   h.eq(search.trusted_for("unknownft"), {})
   h.eq(search.trusted_for(""), {})
 
   local lua_entries = search.trusted_for("lua")
+  h.eq(search.matches_trusted("https://www.lua.org/manual/5.4/manual.html", lua_entries), true)
   h.eq(
     search.matches_trusted("https://www.lua.org/manual/5.4/manual.html#pdf-string.format", lua_entries),
     true
   )
   h.eq(search.matches_trusted("https://lua.org/manual/5.4/manual.html", lua_entries), true)
-  h.eq(search.matches_trusted("HTTPS://WWW.LUA.ORG/manual", lua_entries), true)
-  h.eq(search.matches_trusted("https://www.lua.org/manual/", lua_entries), true)
-  h.eq(search.matches_trusted("https://www.lua.org/manual?v=5.4", lua_entries), true)
-  h.eq(search.matches_trusted("https://www.neovim.io/doc/user/lua.html", lua_entries), true)
+  h.eq(search.matches_trusted("https://lua.org/manual/5.5/manual.html", lua_entries), true)
+  h.eq(search.matches_trusted("https://www.lua.org/manual/5.5/manual.html", lua_entries), true)
+  h.eq(search.matches_trusted("HTTPS://WWW.LUA.ORG/manual/5.4", lua_entries), true)
+  h.eq(search.matches_trusted("https://www.lua.org/manual/5.4/", lua_entries), true)
+  h.eq(search.matches_trusted("https://www.lua.org/manual/5.4?v=5.4", lua_entries), true)
 
+  h.eq(search.matches_trusted("https://www.lua.org/manual/5.1/errata.html", lua_entries), false)
+  h.eq(search.matches_trusted("https://www.lua.org/manual/5.0/manual.html", lua_entries), false)
+  h.eq(search.matches_trusted("https://www.lua.org/manual/5.40", lua_entries), false)
+  h.eq(search.matches_trusted("https://www.lua.org/manual/5.40/manual.html", lua_entries), false)
+  h.eq(search.matches_trusted("https://neovim.io/doc/user/lua/", lua_entries), false)
+  h.eq(search.matches_trusted("https://www.neovim.io/doc/user/lua.html", lua_entries), false)
+  h.eq(search.matches_trusted("https://www.lua.org/manual/", lua_entries), false)
   h.eq(search.matches_trusted("https://www.lua.org/manual-extra/page.html", lua_entries), false)
   h.eq(search.matches_trusted("https://www.lua.org/pil/1.html", lua_entries), false)
-  h.eq(search.matches_trusted("https://www.lua.org/manual/../pil/1.html", lua_entries), false)
+  h.eq(search.matches_trusted("https://www.lua.org/manual/5.4/../5.1/manual.html", lua_entries), false)
   h.eq(search.matches_trusted("https://evil.com/www.lua.org/manual/5.4", lua_entries), false)
   h.eq(search.matches_trusted("https://lua.org.evil.com/manual/5.4", lua_entries), false)
   h.eq(search.matches_trusted("https://www.lua.org@evil.com/manual/5.4", lua_entries), false)
   h.eq(search.matches_trusted("javascript:alert(1)", lua_entries), false)
   h.eq(search.matches_trusted("ftp://www.lua.org/manual/5.4", lua_entries), false)
   h.eq(search.matches_trusted("https://www.lua.org/manual/5.4", {}), false)
+  h.eq(search.matches_trusted("https://www.neovim.io/doc/user/lua.html", search.trusted_for("vim")), true)
 
   h.eq(
     search.matches_trusted("https://docs.example.com/guide/start", { "https://docs.example.com/guide/" }),

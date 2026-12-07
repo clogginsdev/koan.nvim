@@ -38,7 +38,13 @@ function T.defaults()
   })
   h.eq(opts.search.provider, "exa")
   h.eq(opts.search.api_key_env, "EXA_API_KEY")
-  h.eq(opts.search.trusted.lua, { "www.lua.org/manual", "neovim.io/doc" })
+  h.eq(opts.search.trusted.lua, {
+    "www.lua.org/manual/5.4",
+    "www.lua.org/manual/5.5",
+    "lua.org/manual/5.4",
+    "lua.org/manual/5.5",
+  })
+  h.eq(opts.search.trusted.vim, { "neovim.io/doc", "www.lua.org/manual" })
   h.eq(opts.search.trusted.python, { "docs.python.org" })
   h.eq(opts.user_name, nil)
 end
@@ -54,7 +60,12 @@ function T.search_trusted_extends_without_dropping_defaults()
   h.eq(opts.search.provider, "exa")
   h.eq(opts.search.api_key_env, "EXA_API_KEY")
   h.eq(opts.search.trusted.zig, { "ziglang.org/documentation" })
-  h.eq(opts.search.trusted.lua, { "www.lua.org/manual", "neovim.io/doc" })
+  h.eq(opts.search.trusted.lua, {
+    "www.lua.org/manual/5.4",
+    "www.lua.org/manual/5.5",
+    "lua.org/manual/5.4",
+    "lua.org/manual/5.5",
+  })
   h.eq(opts.search.trusted.python, { "docs.python.org" })
   h.eq(config.defaults.search.trusted.zig, nil, "defaults must not be mutated")
   config.setup()

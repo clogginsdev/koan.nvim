@@ -22,7 +22,12 @@ M.defaults = {
     provider = "exa",
     api_key_env = "EXA_API_KEY",
     trusted = {
-      lua = { "www.lua.org/manual", "neovim.io/doc" },
+      lua = {
+        "www.lua.org/manual/5.4",
+        "www.lua.org/manual/5.5",
+        "lua.org/manual/5.4",
+        "lua.org/manual/5.5",
+      },
       vim = { "neovim.io/doc", "www.lua.org/manual" },
       javascript = { "developer.mozilla.org" },
       javascriptreact = { "developer.mozilla.org", "react.dev/reference" },

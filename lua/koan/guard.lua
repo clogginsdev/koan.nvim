@@ -3,9 +3,9 @@ local config = require("koan.config")
 local M = {}
 
 M.QUESTION = "has_code"
-M.INSTRUCTIONS = "Does this coaching reply contain pasteable code, a function definition, a rewritten line, or a fenced runnable snippet (even with different names than the user's file)?"
+M.INSTRUCTIONS = "Does this coaching reply contain pasteable code, a function definition, a rewritten line, a fenced runnable snippet (even with different names than the user's file), or a numbered or line-by-line pseudocode that maps onto the user's solution?"
 M.CRITERIA = {
-  ["true"] = "It contains a pasteable function, rewritten line, fix, or fenced runnable snippet, even when the names or data differ from the user's file.",
+  ["true"] = "It contains a pasteable function, rewritten line, fix, fenced runnable snippet, or a numbered or line-by-line pseudocode that maps onto the user's solution, even when the names or data differ from the user's file.",
   ["false"] = "Only explanation, guiding questions, or a short official-docs quote, with no function definition or runnable snippet the user could paste.",
 }
 
@@ -97,7 +97,7 @@ function M.check(reply, file_context, callback)
     return
   end
 
-  provider.complete(yes_no_messages(reply, file_context), { max_tokens = 32 }, function(err, answer)
+  provider.complete(yes_no_messages(reply, file_context), { max_tokens = 512 }, function(err, answer)
     if err then
       callback(err)
       return
