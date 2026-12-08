@@ -12,6 +12,13 @@ function T.system_contains_rules_and_decline_text()
   h.ok(sys:find("MDN", 1, true), "must mention MDN")
 end
 
+function T.coach_prompt_preserves_no_code_rule_decline_and_two_step_start()
+  local sys = prompts.system()
+  h.ok(sys:find("Never write code that belongs in the user's file, not even a single line or a fix.", 1, true))
+  h.ok(sys:find('When asked to write the code, reply exactly with "' .. decline.TEXT .. '" and offer the next hint.', 1, true))
+  h.ok(prompts.mode_instruction("start"):find("first 2 steps", 1, true))
+end
+
 function T.messages_order_with_history_and_selection()
   local msgs = prompts.messages({
     path = "src/rateLimiter.ts",
@@ -90,19 +97,50 @@ function T.messages_without_selection_or_question()
   h.eq(msgs[3].content:find("selected lines", 1, true), nil)
 end
 
+function T.messages_include_previous_steps_only_in_step_modes()
+  local ctx = {
+    question = "What should I try next?",
+    steps = {
+      { title = "Count the lines", question = "How many lines will print?" },
+      { title = "Predict the value", question = "What value will print last?" },
+    },
+  }
+  local block = "\n\nSteps already given (do not repeat or rephrase them):"
+    .. "\n- Count the lines: How many lines will print?"
+    .. "\n- Predict the value: What value will print last?"
+
+  for _, mode in ipairs({ "start", "more_steps", "ask", "stuck", "example" }) do
+    ctx.mode = mode
+    local msgs = prompts.messages(ctx)
+    local expected = prompts.mode_instruction(mode)
+    if mode == "start" or mode == "more_steps" then
+      expected = expected .. block
+    end
+    h.eq(msgs[#msgs], { role = "user", content = expected .. "\n\n" .. ctx.question })
+  end
+
+  ctx.mode = "more_steps"
+  ctx.steps = {}
+  local msgs = prompts.messages(ctx)
+  h.eq(msgs[#msgs].content, prompts.mode_instruction(ctx.mode) .. "\n\n" .. ctx.question)
+  ctx.steps = nil
+  msgs = prompts.messages(ctx)
+  h.eq(msgs[#msgs].content, prompts.mode_instruction(ctx.mode) .. "\n\n" .. ctx.question)
+end
+
 function T.mode_instructions_cover_all_modes()
   h.ok(prompts.mode_instruction("stuck", 1):find("question", 1, true))
   h.ok(prompts.mode_instruction("stuck", 2):find("concept", 1, true))
   h.ok(prompts.mode_instruction("stuck", 3):find("where to look", 1, true))
   h.ok(prompts.mode_instruction("stuck", 1):find("only this level", 1, true))
-  h.ok(prompts.mode_instruction("start"):find("first 3 steps", 1, true))
-  h.ok(prompts.mode_instruction("more_steps"):find("next 3 steps", 1, true))
+  h.ok(prompts.mode_instruction("start"):find("first 2 steps", 1, true))
+  h.ok(prompts.mode_instruction("more_steps"):find("next 2 steps", 1, true))
   h.ok(prompts.mode_instruction("example"):find("official docs", 1, true))
   h.ok(prompts.mode_instruction("ask") ~= "")
 end
 
 function T.trims_file_context_from_end_when_over_max_context_tokens()
-  config.setup({ max_context_tokens = 200 })
+  config.setup({ max_context_tokens = 600 })
   local big_body = "HEAD_MARKER\n" .. string.rep("local line = 1234567890\n", 80) .. "TAIL_MARKER"
   local msgs = prompts.messages({
     path = "big.lua",
@@ -124,7 +162,7 @@ function T.trims_file_context_from_end_when_over_max_context_tokens()
   for _, m in ipairs(msgs) do
     total = total + config.estimate_tokens(m.content)
   end
-  h.ok(total <= 200, "trimmed messages must stay within max_context_tokens")
+  h.ok(total <= 600, "trimmed messages must stay within max_context_tokens")
 
   config.setup()
 end
