@@ -221,6 +221,22 @@ local KEYMAP_SPECS = {
   },
   {
     key = "ask",
+    mode = "n",
+    desc = "Koan: ask about current line",
+    rhs = function()
+      ask.open(false)
+    end,
+  },
+  {
+    key = "ask_sidebar",
+    mode = "n",
+    desc = "Koan: ask about current line in sidebar",
+    rhs = function()
+      ask.open(true)
+    end,
+  },
+  {
+    key = "ask",
     mode = "x",
     desc = "Koan: ask about selection",
     rhs = ":<C-u>lua require('koan.ask').open(false)<CR>",

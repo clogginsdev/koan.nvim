@@ -35,6 +35,7 @@ function T.defaults()
     why = "w",
     ask = "a",
     ask_sidebar = "A",
+    transcript_insert = true,
   })
   h.eq(opts.search.provider, "exa")
   h.eq(opts.search.api_key_env, "EXA_API_KEY")
