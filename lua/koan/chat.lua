@@ -76,6 +76,7 @@ local function build_messages(thread, mode, question)
     text = buffer_text(thread.bufnr),
     selection = selection_ctx(thread.selection),
     history = hist,
+    steps = thread.steps.items,
     mode = mode,
     level = thread.hints.level,
     question = question,

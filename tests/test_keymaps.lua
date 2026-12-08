@@ -9,7 +9,7 @@ local provider = require("koan.provider")
 
 local T = {}
 
-local NORMAL_SUFFIXES = { "p", "h", "n", "b", "r", "e", "s", "d", "w" }
+local NORMAL_SUFFIXES = { "p", "h", "n", "b", "r", "e", "s", "d", "w", "a", "A" }
 local VISUAL_SUFFIXES = { "a", "A" }
 
 local function has_global_map(lhs, mode)
@@ -62,12 +62,14 @@ end
 
 function T.per_map_false_skips_entry()
   local ok, err = pcall(function()
+    koan.setup({ check_on_startup = false })
     koan.setup({
       check_on_startup = false,
       keymaps = { review = false, ask = false },
     })
 
     h.eq(has_global_map("<leader>pr", "n"), false, "review = false must skip <leader>pr")
+    h.eq(has_global_map("<leader>pa", "n"), false, "ask = false must skip normal <leader>pa")
     h.eq(has_global_map("<leader>pa", "x"), false, "ask = false must skip <leader>pa")
 
     local has_toggle, mt = has_global_map("<leader>pp", "n")
@@ -77,6 +79,13 @@ function T.per_map_false_skips_entry()
     local has_sidebar, ms = has_global_map("<leader>pA", "x")
     h.ok(has_sidebar, "<leader>pA should still be mapped")
     h.ok(type(ms.desc) == "string" and ms.desc ~= "")
+    local has_normal_sidebar, mn = has_global_map("<leader>pA", "n")
+    h.ok(has_normal_sidebar, "normal <leader>pA should still be mapped")
+    h.ok(type(mn.desc) == "string" and mn.desc ~= "")
+
+    koan.setup({ check_on_startup = false, keymaps = { ask_sidebar = false } })
+    h.eq(has_global_map("<leader>pA", "n"), false)
+    h.eq(has_global_map("<leader>pA", "x"), false)
   end)
 
   koan.setup({ check_on_startup = false, keymaps = false })
@@ -238,17 +247,21 @@ function T.conflict_detection_and_health_warn()
   local ok, err = pcall(function()
     koan.setup({ check_on_startup = false, keymaps = false })
     vim.keymap.set("n", "<leader>pp", ":echo 'user'<CR>", { desc = "User custom map" })
+    vim.keymap.set("n", "<leader>pa", ":echo 'user normal'<CR>")
     vim.keymap.set("x", "<leader>pa", ":echo 'user visual'<CR>")
 
     koan.setup({ check_on_startup = false })
 
-    h.eq(#koan.keymap_conflicts, 2)
+    h.eq(#koan.keymap_conflicts, 3)
     h.eq(koan.keymap_conflicts[1].lhs, "<leader>pp")
     h.eq(koan.keymap_conflicts[1].mode, "n")
     h.eq(koan.keymap_conflicts[1].desc, "User custom map")
     h.eq(koan.keymap_conflicts[2].lhs, "<leader>pa")
-    h.eq(koan.keymap_conflicts[2].mode, "x")
-    h.eq(koan.keymap_conflicts[2].rhs, ":echo 'user visual'<CR>")
+    h.eq(koan.keymap_conflicts[2].mode, "n")
+    h.eq(koan.keymap_conflicts[2].rhs, ":echo 'user normal'<CR>")
+    h.eq(koan.keymap_conflicts[3].lhs, "<leader>pa")
+    h.eq(koan.keymap_conflicts[3].mode, "x")
+    h.eq(koan.keymap_conflicts[3].rhs, ":echo 'user visual'<CR>")
 
     health.check()
 
@@ -266,6 +279,7 @@ function T.conflict_detection_and_health_warn()
   provider.check_models = orig_check_models
   koan.setup({ check_on_startup = false, keymaps = false })
   pcall(vim.keymap.del, "n", "<leader>pp")
+  pcall(vim.keymap.del, "n", "<leader>pa")
   pcall(vim.keymap.del, "x", "<leader>pa")
   config.setup()
   if not ok then

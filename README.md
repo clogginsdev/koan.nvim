@@ -84,6 +84,7 @@ require("koan").setup({
     why = "w",
     ask = "a",
     ask_sidebar = "A",
+    transcript_insert = true,
   },
   check_on_startup = true,
   user_name = nil,
@@ -168,10 +169,11 @@ Global keymaps exist only under `keymaps.prefix` (default `"<leader>p"`). Koan n
 | `n` | `<leader>ps` | `solved` | Mark Coach Review comment on cursor line as solved |
 | `n` | `<leader>pd` | `dismiss` | Dismiss Coach Review comment on cursor line |
 | `n` | `<leader>pw` | `why` | Open Coach Review explanation float on cursor line |
-| `x` | `<leader>pa` | `ask` | Ask about visual selection in float |
-| `x` | `<leader>pA` | `ask_sidebar` | Ask about visual selection in sidebar |
+| `n`, `x` | `<leader>pa` | `ask` | Ask about current line or visual selection in float |
+| `n`, `x` | `<leader>pA` | `ask_sidebar` | Ask about current line or visual selection in sidebar |
 
 Single-letter shortcuts (`q`, `r`, `s`, `n`, `d`, `1`, `2`, `3`) and `<C-o>` in the ask float are buffer-local to Koan's sidebar and floats in normal mode only.
+In the read-only transcript, `i`, `a`, `I`, `A`, `o`, and `O` focus the input in insert mode. Disable these with `keymaps = { transcript_insert = false }` (default `true`, even when global maps are disabled).
 
 ## Commands
 

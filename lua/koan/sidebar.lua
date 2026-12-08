@@ -298,6 +298,12 @@ local function ensure_transcript_buf()
     vim.keymap.set("n", lhs, rhs, { buffer = transcript_buf, silent = true, nowait = true, desc = desc })
   end
 
+  local km = config.options.keymaps
+  if type(km) ~= "table" or km.transcript_insert ~= false then
+    for _, key in ipairs({ "i", "a", "I", "A", "o", "O" }) do
+      map(key, M.focus_input, "Koan: write a message")
+    end
+  end
   map("q", M.close, "Koan: close sidebar")
   map("r", function()
     if chat.current then
@@ -335,6 +341,9 @@ local function submit_from_input()
   if text ~= "" then
     M.submit(text)
   end
+  if input_win and vim.api.nvim_win_is_valid(input_win) and vim.api.nvim_get_current_win() == input_win then
+    vim.cmd("startinsert!")
+  end
 end
 
 local function ensure_input_buf()
@@ -351,10 +360,7 @@ local function ensure_input_buf()
   end
 
   map("n", "<CR>", submit_from_input, "Koan: send message")
-  map("i", "<C-s>", function()
-    vim.cmd("stopinsert")
-    submit_from_input()
-  end, "Koan: send message")
+  map("i", "<C-s>", submit_from_input, "Koan: send message")
   map("n", "q", M.close, "Koan: close sidebar")
   map("n", "<C-c>", function()
     if chat.current then
@@ -428,7 +434,7 @@ function M.toggle()
   if M.is_open() then
     M.close()
   else
-    M.open()
+    M.focus_input()
   end
 end
 

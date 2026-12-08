@@ -316,4 +316,33 @@ function T.sidebar_chrome_winbar_and_code_win_restore()
   vim.api.nvim_buf_delete(buf, { force = true })
 end
 
+function T.transcript_insert_keys_focus_input()
+  sidebar.open()
+  local transcript_win, transcript_buf, input_win
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    local buf = vim.api.nvim_win_get_buf(win)
+    if vim.bo[buf].filetype == "koan" then
+      if vim.bo[buf].modifiable then
+        input_win = win
+      else
+        transcript_win, transcript_buf = win, buf
+      end
+    end
+  end
+  h.ok(transcript_win ~= nil and input_win ~= nil)
+  vim.api.nvim_set_current_win(transcript_win)
+  for _, key in ipairs({ "i", "a", "I", "A", "o", "O" }) do
+    local map = vim.fn.maparg(key, "n", false, true)
+    h.ok(next(map) ~= nil, "missing transcript map: " .. key)
+    h.ok(type(map.desc) == "string" and map.desc ~= "", "missing desc: " .. key)
+    h.eq(map.buffer, 1)
+  end
+
+  vim.fn.maparg("i", "n", false, true).callback()
+  h.eq(vim.api.nvim_get_current_win(), input_win)
+  h.eq(vim.bo[transcript_buf].modifiable, false)
+  vim.cmd("stopinsert")
+  sidebar.close()
+end
+
 return T

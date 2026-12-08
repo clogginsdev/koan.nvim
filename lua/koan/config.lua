@@ -58,6 +58,7 @@ M.defaults = {
     why = "w",
     ask = "a",
     ask_sidebar = "A",
+    transcript_insert = true,
   },
   check_on_startup = true,
   user_name = nil,
