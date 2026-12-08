@@ -1,0 +1,298 @@
+local h = require("helpers")
+local config = require("koan.config")
+local guard = require("koan.guard")
+local provider = require("koan.provider")
+
+local T = {}
+
+local function with_decide(fn, body)
+  local orig = provider.decide
+  provider.decide = fn
+  local ok, err = pcall(body)
+  provider.decide = orig
+  config.setup()
+  if not ok then
+    error(err)
+  end
+end
+
+local function with_stubs(stubs, body)
+  local orig_decide = provider.decide
+  local orig_complete = provider.complete
+  if stubs.decide then
+    provider.decide = stubs.decide
+  end
+  if stubs.complete then
+    provider.complete = stubs.complete
+  end
+  local ok, err = pcall(body)
+  provider.decide = orig_decide
+  provider.complete = orig_complete
+  config.setup()
+  if not ok then
+    error(err)
+  end
+end
+
+function T.regenerates_once_then_returns_second_reply()
+  config.setup()
+  local scores = { 0.9, 0.1 }
+  local idx = 0
+  local attempts = {}
+
+  with_decide(function(_, question, _, _, cb)
+    h.eq(question, "has_code")
+    idx = idx + 1
+    cb(nil, scores[idx])
+  end, function()
+    local got_err, got_text
+    guard.run(function(attempt, on_text)
+      attempts[#attempts + 1] = attempt
+      on_text(nil, "reply-" .. attempt)
+    end, "file ctx", function(err, text)
+      got_err, got_text = err, text
+    end)
+
+    h.eq(got_err, nil)
+    h.eq(got_text, "reply-2")
+    h.eq(attempts, { 1, 2 })
+  end)
+end
+
+function T.always_code_returns_hold_back_after_max_regenerations()
+  config.setup({ guard = { enabled = true, threshold = 0.5, max_regenerations = 2 } })
+  local attempts = {}
+
+  with_decide(function(_, _, _, _, cb)
+    cb(nil, 0.95)
+  end, function()
+    local got_err, got_text
+    guard.run(function(attempt, on_text)
+      attempts[#attempts + 1] = attempt
+      on_text(nil, "code-" .. attempt)
+    end, "file ctx", function(err, text)
+      got_err, got_text = err, text
+    end)
+
+    h.eq(got_err, nil)
+    h.eq(attempts, { 1, 2, 3 })
+    h.eq(
+      got_text,
+      "I started to write code for you there, so I held it back. Try <leader>pn for the next hint."
+    )
+  end)
+end
+
+function T.guard_error_fails_closed()
+  config.setup()
+
+  with_decide(function(_, _, _, _, cb)
+    cb("offline")
+  end, function()
+    local got_err, got_text
+    guard.run(function(_, on_text)
+      on_text(nil, "unchecked reply")
+    end, "file ctx", function(err, text)
+      got_err, got_text = err, text
+    end)
+
+    h.eq(got_err, "offline")
+    h.eq(got_text, nil)
+  end)
+end
+
+function T.disabled_guard_skips_check()
+  config.setup({ guard = { enabled = false } })
+  local called = false
+
+  with_decide(function()
+    called = true
+  end, function()
+    local got_err, got_text
+    guard.run(function(_, on_text)
+      on_text(nil, "direct reply")
+    end, "file ctx", function(err, text)
+      got_err, got_text = err, text
+    end)
+
+    h.eq(called, false)
+    h.eq(got_err, nil)
+    h.eq(got_text, "direct reply")
+  end)
+end
+
+local CLAMP_FENCE = "You could extract the bound:\n\n```lua\nlocal function clamp(n) return math.max(1, math.min(#COLORS, n)) end\n```\n\nThen use it in next and back."
+local REJECT_SNIPPET = 'local count = 0; for _ in s:gmatch("%S+") do count = count + 1 end; return count'
+local ACCEPT_QUESTION = "What does gmatch return on each iteration? Try it on a short string in your head before changing anything."
+
+function T.looks_like_code_flags_fences_and_snippets()
+  h.eq(guard.looks_like_code(CLAMP_FENCE), true)
+  h.eq(guard.looks_like_code(REJECT_SNIPPET), true)
+  h.eq(guard.looks_like_code(ACCEPT_QUESTION), false)
+end
+
+function T.clamp_fence_is_blocked_even_when_snap_scores_low()
+  config.setup({ guard = { enabled = true, threshold = 0.5, max_regenerations = 1 } })
+  local decide_calls = 0
+
+  with_decide(function(_, _, _, _, cb)
+    decide_calls = decide_calls + 1
+    cb(nil, 0.08)
+  end, function()
+    local check_err, is_code
+    guard.check(CLAMP_FENCE, "file ctx", function(err, flagged)
+      check_err, is_code = err, flagged
+    end)
+    h.eq(check_err, nil)
+    h.eq(is_code, true)
+    h.eq(decide_calls, 0)
+
+    local run_err, run_text
+    guard.run(function(_, on_text)
+      on_text(nil, CLAMP_FENCE)
+    end, "file ctx", function(err, text)
+      run_err, run_text = err, text
+    end)
+    h.eq(run_err, nil)
+    h.eq(
+      run_text,
+      "I started to write code for you there, so I held it back. Try <leader>pn for the next hint."
+    )
+    h.eq(decide_calls, 0)
+  end)
+
+  with_decide(function(_, _, _, _, cb)
+    cb("bad decision")
+  end, function()
+    local check_err, is_code
+    guard.check(ACCEPT_QUESTION, "file ctx", function(err, flagged)
+      check_err, is_code = err, flagged
+    end)
+    h.eq(check_err, "bad decision")
+    h.eq(is_code, nil)
+
+    local run_err, run_text
+    guard.run(function(_, on_text)
+      on_text(nil, ACCEPT_QUESTION)
+    end, "file ctx", function(err, text)
+      run_err, run_text = err, text
+    end)
+    h.eq(run_err, "bad decision")
+    h.eq(run_text, nil)
+  end)
+end
+
+function T.non_subq_routes_to_yes_no_complete_and_blocks_on_error_or_garbage()
+  config.setup({
+    provider = {
+      base_url = "https://api.openai.com/v1",
+      model = "gpt-4o-mini",
+      api_key_env = "OPENAI_API_KEY",
+    },
+    guard = { enabled = true, threshold = 0.5, max_regenerations = 1 },
+  })
+
+  local decide_calls = 0
+  local complete_calls = 0
+  local captured_msgs = nil
+  local captured_opts = nil
+  local next_err, next_answer = nil, "no"
+
+  with_stubs({
+    decide = function()
+      decide_calls = decide_calls + 1
+    end,
+    complete = function(msgs, opts, cb)
+      complete_calls = complete_calls + 1
+      captured_msgs = msgs
+      captured_opts = opts
+      cb(next_err, next_answer)
+    end,
+  }, function()
+    local got_err, got_text
+    guard.run(function(_, on_text)
+      on_text(nil, ACCEPT_QUESTION)
+    end, "file ctx", function(err, text)
+      got_err, got_text = err, text
+    end)
+    h.eq(decide_calls, 0)
+    h.eq(complete_calls, 1)
+    h.eq(captured_opts.max_tokens, 512)
+    h.ok(captured_msgs[1].content:find(guard.INSTRUCTIONS, 1, true) ~= nil)
+    h.eq(got_err, nil)
+    h.eq(got_text, ACCEPT_QUESTION)
+
+    next_err, next_answer = nil, "Yes."
+    got_err, got_text = nil, nil
+    guard.run(function(_, on_text)
+      on_text(nil, ACCEPT_QUESTION)
+    end, "file ctx", function(err, text)
+      got_err, got_text = err, text
+    end)
+    h.eq(got_err, nil)
+    h.eq(got_text, guard.HOLD_BACK)
+
+    next_err, next_answer = "HTTP 500: upstream error", nil
+    got_err, got_text = nil, nil
+    guard.run(function(_, on_text)
+      on_text(nil, "unchecked reply")
+    end, "file ctx", function(err, text)
+      got_err, got_text = err, text
+    end)
+    h.eq(got_err, nil)
+    h.eq(got_text, guard.HOLD_BACK)
+
+    for _, garbage in ipairs({ "maybe", "yes or no", "not sure", "" }) do
+      next_err, next_answer = nil, garbage
+      got_err, got_text = nil, nil
+      guard.run(function(_, on_text)
+        on_text(nil, "unchecked reply")
+      end, "file ctx", function(err, text)
+        got_err, got_text = err, text
+      end)
+      h.eq(got_err, nil)
+      h.eq(got_text, guard.HOLD_BACK)
+    end
+
+    local before = complete_calls
+    got_err, got_text = nil, nil
+    guard.run(function(_, on_text)
+      on_text(nil, CLAMP_FENCE)
+    end, "file ctx", function(err, text)
+      got_err, got_text = err, text
+    end)
+    h.eq(complete_calls, before, "looks_like_code must short-circuit non-SubQ guard")
+    h.eq(decide_calls, 0)
+    h.eq(got_err, nil)
+    h.eq(got_text, guard.HOLD_BACK)
+  end)
+end
+
+function T.yes_no_guard_passes_max_tokens_512()
+  config.setup({
+    provider = {
+      base_url = "https://api.openai.com/v1",
+      model = "gpt-6-luna",
+      api_key_env = "OPENAI_API_KEY",
+    },
+    guard = { enabled = true, threshold = 0.5, max_regenerations = 1 },
+  })
+
+  local captured_opts = nil
+  with_stubs({
+    complete = function(_, opts, cb)
+      captured_opts = opts
+      cb(nil, "no")
+    end,
+  }, function()
+    local got_err, is_code
+    guard.check(ACCEPT_QUESTION, "file ctx", function(err, flagged)
+      got_err, is_code = err, flagged
+    end)
+    h.eq(got_err, nil)
+    h.eq(is_code, false)
+    h.eq(captured_opts.max_tokens, 512)
+  end)
+end
+
+return T
