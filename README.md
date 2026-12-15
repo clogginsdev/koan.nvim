@@ -171,7 +171,7 @@ Global keymaps exist only under `keymaps.prefix` (default `"<leader>p"`). Koan n
 | `x` | `<leader>pa` | `ask` | Ask about visual selection in float |
 | `x` | `<leader>pA` | `ask_sidebar` | Ask about visual selection in sidebar |
 
-Sidebar shortcuts (`q`, `r`, `1`, `2`, `3`, and `i`/`a` in the transcript) and `<C-o>` in the ask float are buffer-local and work in normal mode only.
+Sidebar shortcuts (`q`, `r`, `1`, `2`, `3`, and `i`/`a` in the transcript) and `<C-o>` in the ask float are buffer-local and work in normal mode only. Long ask-float replies scroll with `j`/`k`, `<Up>`/`<Down>`, `<C-u>`/`<C-d>`, `<PageUp>`/`<PageDown>`, or the mouse wheel.
 
 The sidebar opens focused on its input pane. Press `<CR>` to send (in normal or insert mode) and `<C-j>` for a newline; press `i` in the transcript to jump back to the input. `<leader>pp` or `q` closes the sidebar when it is focused, and `<leader>pp` from your code refocuses the input. In the empty transcript, `1`, `2`, and `3` start Getting started, I'm stuck, or Review. Closing either sidebar pane closes the whole sidebar and returns focus to your code window.
 

@@ -757,4 +757,66 @@ function T.auth_config_escapes_quotes_and_newlines()
   h.eq(auth, 'header = "Authorization: Bearer ab\\"cd\\\\efgh"\n')
 end
 
+
+function T.stream_large_single_json_reply_is_not_truncated()
+  config.setup()
+  local orig_system = vim.system
+  local big = string.rep("x", 30000)
+
+  vim.system = function(_, opts, on_exit)
+    opts.stdout(nil, '{"choices":[{"message":{"content":"' .. big .. '"}}]}')
+    opts.stdout(nil, nil)
+    on_exit({ code = 0 })
+    return { kill = function() end }
+  end
+
+  local ok, err = pcall(function()
+    with_env("SUBQ_API_KEY", "stub-token", function()
+      local done_text, stream_err
+      provider.stream({}, {
+        on_done = function(t)
+          done_text = t
+        end,
+        on_error = function(e)
+          stream_err = e
+        end,
+      })
+      wait_done(function()
+        return done_text ~= nil or stream_err ~= nil
+      end)
+      h.eq(stream_err, nil)
+      h.eq(done_text, big)
+
+      vim.system = function(_, opts, on_exit)
+        local chunk = 'data: {"choices":[{"delta":{"content":"' .. string.rep("y", 20000) .. '"}}]}\n'
+        opts.stdout(nil, chunk)
+        opts.stdout(nil, "data: [DONE]\n")
+        opts.stdout(nil, nil)
+        on_exit({ code = 0 })
+        return { kill = function() end }
+      end
+      local streamed, streamed_err
+      provider.stream({}, {
+        on_done = function(t)
+          streamed = t
+        end,
+        on_error = function(e)
+          streamed_err = e
+        end,
+      })
+      wait_done(function()
+        return streamed ~= nil or streamed_err ~= nil
+      end)
+      h.eq(streamed_err, nil)
+      h.eq(#streamed, 20000)
+    end)
+  end)
+
+  vim.system = orig_system
+  config.setup()
+  if not ok then
+    error(err)
+  end
+end
+
 return T

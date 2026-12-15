@@ -109,7 +109,7 @@ local function strip_fences(text)
   return table.concat(out, "\n")
 end
 
-function M.build_lines(thread, width, max_height)
+function M.build_lines(thread, width, max_height, scroll)
   width = type(width) == "number" and width or 60
   local cap = math.max(1, math.min(MAX_HEIGHT, type(max_height) == "number" and max_height or MAX_HEIGHT))
   local sel = (thread and thread.selection) or { start_line = 1, end_line = 1 }
@@ -239,16 +239,41 @@ function M.build_lines(thread, width, max_height)
   end
 
   local max_body = math.max(0, cap - #top - #bottom)
-  local body_start = 1
-  if #body > max_body then
-    if last_user_row and (#body - last_user_row + 1) <= max_body then
-      body_start = last_user_row
+  local body_total = #body
+  local tail_start = 1
+  if body_total > max_body then
+    if last_user_row and (body_total - last_user_row + 1) <= max_body then
+      tail_start = last_user_row
     else
-      body_start = #body - max_body + 1
+      tail_start = body_total - max_body + 1
     end
-    while #top > 0 and body[body_start] and body[body_start].text == "" do
-      body_start = body_start + 1
+    while #top > 0 and body[tail_start] and body[tail_start].text == "" do
+      tail_start = tail_start + 1
     end
+  end
+
+  -- scroll counts body rows up from the tail; 0 follows the newest lines.
+  local max_scroll = math.max(0, tail_start - 1)
+  local scroll_offset = math.min(math.max(0, math.floor(tonumber(scroll) or 0)), max_scroll)
+  local body_start, body_end = 1, body_total
+  if body_total > max_body then
+    body_start = math.max(1, tail_start - scroll_offset)
+    body_end = scroll_offset == 0 and body_total or math.min(body_total, body_start + max_body - 1)
+  end
+  local scroll_info = {
+    scroll = scroll_offset,
+    max_scroll = max_scroll,
+    total = body_total,
+    first = body_start,
+    last = body_end,
+  }
+
+  if borderless and top[1] and scroll_info.max_scroll > 0 then
+    local subtitle = "only these lines · j/k scroll"
+    top[1] = {
+      text = layout.title_row(title, subtitle, width),
+      hls = { { hl_group = "KoanFloatTitle", col_start = 0, col_end = -1 } },
+    }
   end
 
   local lines = {}
@@ -275,14 +300,14 @@ function M.build_lines(thread, width, max_height)
   for _, entry in ipairs(top) do
     append_row(entry)
   end
-  for i = body_start, #body do
+  for i = body_start, body_end do
     append_row(body[i])
   end
   for _, entry in ipairs(bottom) do
     append_row(entry)
   end
 
-  return lines, highlights, input_row
+  return lines, highlights, input_row, scroll_info
 end
 
 local function clear_selection(buf)
@@ -408,17 +433,25 @@ function M.redraw(thread)
   end
 
   local thr = thread or state.thread
+  local turn_count = #((thr and thr.turns) or {})
+  if state.thread ~= thr or state.turn_count ~= turn_count then
+    state.scroll = 0
+  end
   state.thread = thr
+  state.turn_count = turn_count
   local sel = thr.selection
   local info = vim.fn.getwininfo(state.code_win)[1] or {}
   local width = float_width(state.code_win, info.textoff or 0)
-  local lines, hls, input_row = M.build_lines(thr, width)
+  local scroll = state.scroll or 0
+  local lines, hls, input_row, scroll_info = M.build_lines(thr, width, nil, scroll)
   local height = math.min(MAX_HEIGHT, math.max(1, #lines))
   local pos = M.place(state.code_win, sel.start_line, sel.end_line, height)
   if pos.height < #lines then
-    lines, hls, input_row = M.build_lines(thr, width, pos.height)
+    lines, hls, input_row, scroll_info = M.build_lines(thr, width, pos.height, scroll)
   end
   state.input_row = input_row
+  state.scroll = scroll_info.scroll
+  state.max_scroll = scroll_info.max_scroll
 
   vim.api.nvim_buf_set_lines(state.buf, 0, -1, false, lines)
   apply_highlights(state.buf, lines, hls)
@@ -433,6 +466,19 @@ function M.redraw(thread)
   pcall(vim.api.nvim_win_set_cursor, state.win, { input_row, col })
 end
 
+local function scroll_by(delta)
+  if not state then
+    return
+  end
+  local max_scroll = state.max_scroll or 0
+  local next_scroll = math.max(0, math.min(max_scroll, (state.scroll or 0) + delta))
+  if next_scroll == (state.scroll or 0) then
+    return
+  end
+  state.scroll = next_scroll
+  M.redraw(state.thread)
+end
+
 local function submit_prompt()
   if not state or not state.buf or not vim.api.nvim_buf_is_valid(state.buf) then
     return
@@ -445,6 +491,7 @@ local function submit_prompt()
     return
   end
   vim.cmd("stopinsert")
+  state.scroll = 0
   chat.send(state.thread, text, M.redraw)
 end
 
@@ -535,6 +582,8 @@ function M.open(to_sidebar)
     code_buf = code_buf,
     thread = thread,
     input_row = input_row,
+    scroll = 0,
+    max_scroll = 0,
   }
 
   local function map(mode, lhs, rhs, desc)
@@ -542,6 +591,36 @@ function M.open(to_sidebar)
   end
 
   map({ "n", "i" }, "<CR>", submit_prompt, "Koan: submit question")
+  map("n", "k", function()
+    scroll_by(1)
+  end, "Koan: scroll answer up")
+  map("n", "j", function()
+    scroll_by(-1)
+  end, "Koan: scroll answer down")
+  map("n", "<Up>", function()
+    scroll_by(1)
+  end, "Koan: scroll answer up")
+  map("n", "<Down>", function()
+    scroll_by(-1)
+  end, "Koan: scroll answer down")
+  map("n", "<C-u>", function()
+    scroll_by(5)
+  end, "Koan: scroll answer up")
+  map("n", "<C-d>", function()
+    scroll_by(-5)
+  end, "Koan: scroll answer down")
+  map("n", "<PageUp>", function()
+    scroll_by(5)
+  end, "Koan: scroll answer up")
+  map("n", "<PageDown>", function()
+    scroll_by(-5)
+  end, "Koan: scroll answer down")
+  map({ "n", "i" }, "<ScrollWheelUp>", function()
+    scroll_by(3)
+  end, "Koan: scroll answer up")
+  map({ "n", "i" }, "<ScrollWheelDown>", function()
+    scroll_by(-3)
+  end, "Koan: scroll answer down")
   map("n", "q", function()
     close_float(true)
   end, "Koan: close ask float")
@@ -555,6 +634,7 @@ function M.open(to_sidebar)
   end, "Koan: next hint")
   map("n", "r", function()
     if state then
+      state.scroll = 0
       chat.retry(state.thread, M.redraw)
     end
   end, "Koan: retry request")

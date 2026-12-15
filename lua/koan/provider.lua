@@ -356,9 +356,11 @@ function M.stream(messages, handlers)
   local saw_reasoning = false
   local saw_content = false
   local full_text = ""
-  -- Only the tail is kept: the final check needs the last event or error body,
-  -- not the whole reply, and unbounded concatenation is quadratic.
+  -- For SSE streams only the tail is kept: the final check needs the last event
+  -- or error body, not the whole reply. Non-SSE bodies stay whole so the final
+  -- JSON fallback can still decode a large single response.
   local raw = ""
+  local saw_sse = false
   local stopped = false
   local finished = false
   local job = nil
@@ -367,11 +369,14 @@ function M.stream(messages, handlers)
     if stopped or finished then
       return
     end
+    local events = sse.feed(parser, chunk)
+    if #events > 0 then
+      saw_sse = true
+    end
     raw = raw .. chunk
-    if #raw > RAW_TAIL_BYTES * 2 then
+    if saw_sse and #raw > RAW_TAIL_BYTES * 2 then
       raw = raw:sub(-RAW_TAIL_BYTES)
     end
-    local events = sse.feed(parser, chunk)
     for _, ev in ipairs(events) do
       if stopped or finished then
         break

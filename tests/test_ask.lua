@@ -363,4 +363,100 @@ function T.ask_open_sets_clean_float_window_options()
   end
 end
 
+
+function T.build_lines_scrolls_through_long_reply()
+  config.setup({ border = "none" })
+  local buf = vim.api.nvim_create_buf(false, true)
+  local thread = chat.new_thread(buf, {
+    source = "float",
+    mode = "ask",
+    selection = { start_line = 1, end_line = 1, lines = { "x" } },
+  })
+  local answer = {}
+  for i = 1, 16 do
+    answer[i] = string.format("Answer line %02d", i)
+  end
+  thread.turns = {
+    { role = "user", content = "what now?", time = 0 },
+    { role = "assistant", content = table.concat(answer, "\n"), time = 0 },
+  }
+
+  local tail, _, _, info = ask.build_lines(thread, 60)
+  h.ok(info.max_scroll > 0, "long reply should be scrollable")
+  h.eq(info.scroll, 0)
+  h.ok(has_line(tail, "Answer line 16"), "tail visible by default")
+  h.eq(has_line(tail, "Answer line 01"), false, "start clipped by default")
+  h.ok(tail[1]:find("scroll", 1, true) ~= nil, "title hints that the reply scrolls")
+
+  local top, _, _, top_info = ask.build_lines(thread, 60, nil, info.max_scroll)
+  h.eq(top_info.scroll, info.max_scroll)
+  h.eq(has_line(top, "Answer line 01"), true, "scrolling reaches the start")
+  h.eq(has_line(top, "Answer line 16"), false, "scrolling moves past the tail")
+
+  local clamped, _, _, clamped_info = ask.build_lines(thread, 60, nil, info.max_scroll + 50)
+  h.eq(clamped_info.scroll, info.max_scroll, "scroll offset must clamp")
+  h.ok(has_line(clamped, "Answer line 01"))
+
+  config.setup()
+  vim.api.nvim_buf_delete(buf, { force = true })
+end
+
+
+function T.ask_float_scroll_keymap_moves_through_long_reply()
+  config.setup({ border = "none" })
+  local code_win = sidebar.code_win()
+  vim.api.nvim_set_current_win(code_win)
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_set_current_buf(buf)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "a", "b", "c" })
+
+  local ok, err = pcall(function()
+    ask.open(false)
+    vim.cmd("stopinsert")
+    local fwin = vim.api.nvim_get_current_win()
+    local fbuf = vim.api.nvim_win_get_buf(fwin)
+    local thread = chat.new_thread(buf, {
+      source = "float",
+      mode = "ask",
+      selection = { start_line = 1, end_line = 1, lines = { "a" } },
+    })
+    local answer = {}
+    for i = 1, 16 do
+      answer[i] = string.format("Answer line %02d", i)
+    end
+    thread.turns = {
+      { role = "user", content = "what now?", time = 0 },
+      { role = "assistant", content = table.concat(answer, "\n"), time = 0 },
+    }
+    ask.redraw(thread)
+
+    local k_cb = nil
+    for _, m in ipairs(vim.api.nvim_buf_get_keymap(fbuf, "n")) do
+      if m.lhs == "k" and m.callback then
+        k_cb = m.callback
+      end
+    end
+    h.ok(k_cb ~= nil, "ask float must map k to scroll up")
+    local before = table.concat(vim.api.nvim_buf_get_lines(fbuf, 0, -1, false), "\n")
+    h.ok(before:find("Answer line 16", 1, true) ~= nil)
+    for _ = 1, 20 do
+      k_cb()
+    end
+    local after = table.concat(vim.api.nvim_buf_get_lines(fbuf, 0, -1, false), "\n")
+    h.ok(after:find("Answer line 01", 1, true) ~= nil, "scrolling to top must reveal the start")
+
+    vim.api.nvim_win_close(fwin, true)
+  end)
+
+  vim.cmd("stopinsert")
+  if vim.api.nvim_win_is_valid(code_win) then
+    vim.api.nvim_set_current_win(code_win)
+  end
+  vim.api.nvim_buf_delete(buf, { force = true })
+  config.setup()
+  if not ok then
+    error(err)
+  end
+end
+
 return T
