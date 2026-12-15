@@ -567,7 +567,9 @@ function M.build(thread, width)
       add(b, "r retry   :checkhealth koan", "KoanMuted")
     elseif thread.status == "thinking" or thread.status == "streaming" then
       add(b, "tutor", "KoanTutor")
-      add(b, require("koan.loader").line(thread.status, 1), "KoanTutor")
+      for _, row in ipairs(require("koan.loader").cube(1, thread.status)) do
+        add(b, row, "KoanTutor")
+      end
     elseif thread.status == "stopped" then
       local last = turns[#turns]
       if not (last and last.kind == "note" and last.content == "stopped") then

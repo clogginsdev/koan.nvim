@@ -196,7 +196,9 @@ function M.build_lines(thread, width, max_height, scroll)
 
     if thread then
       if thread.status == "thinking" or thread.status == "streaming" then
-        body[#body + 1] = make_line_row(loader.line(thread.status, loader_tick), "KoanTutor")
+        for _, row in ipairs(loader.cube(loader_tick, thread.status)) do
+          body[#body + 1] = make_line_row(row, "KoanTutor")
+        end
         body[#body + 1] = { text = "", hls = {} }
       elseif thread.status == "offline" then
         local msg = "✕ Can't reach " .. (config.options.model_name or "SubQ Savant")
