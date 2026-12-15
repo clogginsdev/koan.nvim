@@ -266,7 +266,7 @@ function T.build_lines_steps_thinking_and_offline()
   local lines, hls = sidebar.build_lines(thread, 56)
   local cube = table.concat(lines, "\n")
   h.ok(cube:find("tutor", 1, true) ~= nil, "busy state must render the tutor heading")
-  h.ok(cube:find("+----+", 1, true) ~= nil, "busy state must render the ASCII cube")
+  h.ok(cube:find("+------+", 1, true) ~= nil, "busy state must render the block cube")
   h.ok(cube:find("thinking...", 1, true) ~= nil, "busy state must include loader text")
   h.ok(has_hl(hls, "KoanTutor"))
 

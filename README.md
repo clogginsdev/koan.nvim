@@ -211,7 +211,7 @@ Every request sends system instructions forbidding code or fixes that belong in 
 
 Before any model reply is displayed, Koan runs a code guard. On SubQ (`api.subq.ai`), it uses SubQ Snap (`guard_model`); on all other providers, it makes a short yes/no check with the same configured model. The guard allows general example code and documentation quotes, but blocks exact code, fixes, or solutions for your file. If it detects code meant for your file, Koan regenerates the answer up to `guard.max_regenerations` times and holds the reply back if it still contains code (or if the non-SubQ guard call fails or cannot be parsed).
 
-Because of this check, a reply shows up once it is complete and checked. While it arrives, the sidebar winbar, transcript, and ask popup show an animated ASCII cube with shifting blocks plus `thinking...` or `streaming...`.
+Because of this check, a reply shows up once it is complete and checked. While it arrives, the sidebar winbar, transcript, and ask popup show an animated colored block cube with shifting green faces plus `thinking...` or `streaming...`.
 
 ## Layout
 

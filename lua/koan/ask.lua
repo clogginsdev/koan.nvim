@@ -196,8 +196,8 @@ function M.build_lines(thread, width, max_height, scroll)
 
     if thread then
       if thread.status == "thinking" or thread.status == "streaming" then
-        for _, row in ipairs(loader.cube(loader_tick, thread.status)) do
-          body[#body + 1] = make_line_row(row, "KoanTutor")
+        for _, parts in ipairs(loader.cube_parts(loader_tick, thread.status)) do
+          body[#body + 1] = make_parts_row(parts)
         end
         body[#body + 1] = { text = "", hls = {} }
       elseif thread.status == "offline" then

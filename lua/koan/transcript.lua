@@ -567,8 +567,8 @@ function M.build(thread, width)
       add(b, "r retry   :checkhealth koan", "KoanMuted")
     elseif thread.status == "thinking" or thread.status == "streaming" then
       add(b, "tutor", "KoanTutor")
-      for _, row in ipairs(require("koan.loader").cube(1, thread.status)) do
-        add(b, row, "KoanTutor")
+      for _, parts in ipairs(require("koan.loader").cube_parts(1, thread.status)) do
+        add_parts(b, parts)
       end
     elseif thread.status == "stopped" then
       local last = turns[#turns]
