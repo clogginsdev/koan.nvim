@@ -103,6 +103,17 @@ local function maybe_check_models()
   end)
 end
 
+local function active_thread()
+  local ask_thread = ask.current and ask.current() or nil
+  if ask_thread then
+    return ask_thread, ask.redraw
+  end
+  if chat.current then
+    return chat.current, sidebar.render
+  end
+  return nil, nil
+end
+
 local function dispatch(sub, cmd)
   maybe_check_models()
   sub = (sub and sub ~= "") and sub or "toggle"
@@ -119,14 +130,16 @@ local function dispatch(sub, cmd)
     end
     ask.open(sub == "ask_sidebar")
   elseif sub == "next" then
-    if chat.current then
-      chat.next(chat.current, sidebar.render)
+    local thread, render = active_thread()
+    if thread then
+      chat.next(thread, render)
     else
       vim.notify("koan: nothing to step through yet", vim.log.levels.INFO)
     end
   elseif sub == "back" then
-    if chat.current then
-      chat.back(chat.current, sidebar.render)
+    local thread, render = active_thread()
+    if thread then
+      chat.back(thread, render)
     else
       vim.notify("koan: nothing to step through yet", vim.log.levels.INFO)
     end
@@ -151,13 +164,15 @@ local function dispatch(sub, cmd)
       sidebar.render(thread)
     end)
   elseif sub == "stop" then
-    if chat.current then
-      chat.stop(chat.current)
-      sidebar.render(chat.current)
+    local thread, render = active_thread()
+    if thread then
+      chat.stop(thread)
+      render(thread)
     end
   elseif sub == "retry" then
-    if chat.current then
-      chat.retry(chat.current, sidebar.render)
+    local thread, render = active_thread()
+    if thread then
+      chat.retry(thread, render)
     end
   else
     vim.notify("koan: unknown command: " .. sub, vim.log.levels.WARN)

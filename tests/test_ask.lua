@@ -461,4 +461,56 @@ function T.ask_float_scroll_keymap_moves_through_long_reply()
   end
 end
 
+
+function T.global_next_targets_open_ask_float_thread()
+  config.setup({ border = "none" })
+  local code_win = sidebar.code_win()
+  local orig_win = vim.api.nvim_get_current_win()
+  vim.api.nvim_set_current_win(code_win)
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_set_current_buf(buf)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "a", "b", "c" })
+
+  local orig_next = chat.next
+  local captured = nil
+  chat.next = function(thread)
+    captured = thread
+  end
+
+  local orig_notify = vim.notify
+  local notified = {}
+  vim.notify = function(msg)
+    notified[#notified + 1] = msg
+  end
+
+  local ok, err = pcall(function()
+    require("koan").setup({ check_on_startup = false })
+    ask.open(false)
+    vim.cmd("stopinsert")
+    local thread = ask.current()
+    h.ok(thread ~= nil, "open ask float must expose its thread")
+    vim.cmd("Koan next")
+    h.eq(captured, thread, "global next must use the ask float thread")
+    h.eq(#notified, 0, "global next must not report nothing to step through")
+  end)
+
+  chat.next = orig_next
+  vim.notify = orig_notify
+  vim.cmd("stopinsert")
+  require("koan.ask").open(false)
+  -- close any float left open
+  local cur = vim.api.nvim_get_current_win()
+  if cur ~= code_win then
+    pcall(vim.api.nvim_win_close, cur, true)
+  end
+  if vim.api.nvim_win_is_valid(orig_win) then
+    vim.api.nvim_set_current_win(orig_win)
+  end
+  vim.api.nvim_buf_delete(buf, { force = true })
+  config.setup()
+  if not ok then
+    error(err)
+  end
+end
+
 return T

@@ -84,6 +84,13 @@ local function title_text(sel)
   return string.format("Ask about L%d–%d", sel.start_line, sel.end_line)
 end
 
+function M.current()
+  if not state or not state.win or not vim.api.nvim_win_is_valid(state.win) then
+    return nil
+  end
+  return state.thread
+end
+
 function M.active()
   if not state or not state.win or not vim.api.nvim_win_is_valid(state.win) then
     return nil
