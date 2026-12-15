@@ -21,6 +21,9 @@ local saved_code_win = nil
 local input_placeholder = nil
 local spinner_timer = nil
 local spinner_idx = 1
+local RENDER_INTERVAL_MS = 50
+local render_timer = nil
+local pending_thread = nil
 
 local function is_koan_win(win)
   if not win or not vim.api.nvim_win_is_valid(win) then
@@ -94,6 +97,19 @@ local function stop_spinner()
     pcall(spinner_timer.close, spinner_timer)
     spinner_timer = nil
   end
+end
+
+local function stop_render_timer()
+  if render_timer then
+    pcall(render_timer.stop, render_timer)
+    pcall(render_timer.close, render_timer)
+    render_timer = nil
+  end
+  pending_thread = nil
+end
+
+local function is_busy(thread)
+  return thread ~= nil and (thread.status == "thinking" or thread.status == "streaming")
 end
 
 local function format_winbar()
@@ -413,6 +429,7 @@ end
 
 function M.close()
   stop_spinner()
+  stop_render_timer()
   if input_win and vim.api.nvim_win_is_valid(input_win) then
     pcall(vim.api.nvim_win_close, input_win, true)
   end
@@ -461,7 +478,7 @@ function M.submit(text)
   chat.send(chat.current, text, M.render)
 end
 
-function M.render(thread)
+local function render_now(thread)
   if thread ~= nil then
     chat.current = thread
   end
@@ -510,5 +527,37 @@ function M.render(thread)
   update_winbar()
   update_input_extmarks()
 end
+
+-- Streaming turns notify on every chunk. Coalesce those into at most one full
+-- rebuild per RENDER_INTERVAL_MS; discrete state changes render immediately.
+function M.render(thread)
+  if thread ~= nil then
+    chat.current = thread
+  end
+
+  local current = chat.current
+  if not is_busy(current) then
+    stop_render_timer()
+    render_now(current)
+    return
+  end
+
+  pending_thread = current
+  if render_timer then
+    return
+  end
+
+  render_timer = vim.uv.new_timer()
+  render_timer:start(
+    RENDER_INTERVAL_MS,
+    0,
+    vim.schedule_wrap(function()
+      stop_render_timer()
+      render_now(pending_thread or chat.current)
+    end)
+  )
+end
+
+M.stop_render_timer = stop_render_timer
 
 return M

@@ -316,4 +316,39 @@ function T.sidebar_chrome_winbar_and_code_win_restore()
   vim.api.nvim_buf_delete(buf, { force = true })
 end
 
+function T.render_throttles_while_streaming_and_flushes_on_idle()
+  local function koan_text()
+    local parts = {}
+    for _, b in ipairs(vim.api.nvim_list_bufs()) do
+      if vim.api.nvim_buf_is_loaded(b) and vim.bo[b].filetype == "koan" then
+        parts[#parts + 1] = table.concat(vim.api.nvim_buf_get_lines(b, 0, -1, false), "\n")
+      end
+    end
+    return table.concat(parts, "\n")
+  end
+
+  local buf = vim.api.nvim_create_buf(false, true)
+  local thread = chat.new_thread(buf, { mode = "ask" })
+  thread.turns = { { role = "assistant", content = "partial", time = 0 } }
+
+  sidebar.open()
+  thread.status = "streaming"
+  sidebar.render(thread)
+  h.eq(koan_text():find("partial", 1, true), nil, "streaming render should be deferred")
+
+  local flushed = vim.wait(300, function()
+    return koan_text():find("partial", 1, true) ~= nil
+  end)
+  h.ok(flushed, "deferred render should flush")
+
+  thread.status = "idle"
+  thread.turns[1].content = "complete"
+  sidebar.render(thread)
+  h.ok(koan_text():find("complete", 1, true) ~= nil, "idle render should be immediate")
+
+  sidebar.close()
+  sidebar.stop_render_timer()
+  vim.api.nvim_buf_delete(buf, { force = true })
+end
+
 return T

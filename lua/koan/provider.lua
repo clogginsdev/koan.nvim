@@ -3,6 +3,8 @@ local sse = require("koan.sse")
 
 local M = {}
 
+local RAW_TAIL_BYTES = 8192
+
 local MODEL_QUIRKS = {
   { prefix = "subq-savant", no_temperature = true, reasoning_effort = true },
   { prefix = "gpt-5.6-luna", max_completion_tokens = true },
@@ -27,7 +29,10 @@ local function parse_http_response(stdout)
   stdout = stdout or ""
   local body, code_str = stdout:match("^(.*)\n(%d%d%d)$")
   if not code_str then
-    return stdout, tonumber(vim.trim(stdout))
+    -- Without the -w marker there is no status: never read the body as one.
+    local code = vim.trim(stdout):match("(%d%d%d)$")
+    local num = code and tonumber(code) or nil
+    return stdout, (num and num >= 100) and num or nil
   end
   return body, tonumber(code_str)
 end
@@ -176,7 +181,10 @@ function M.auth_config(key)
   if not token or token == "" then
     return nil
   end
-  return 'header = "Authorization: Bearer ' .. token .. '"\n'
+  -- curl config values are quoted: escape so a key with quotes or newlines
+  -- cannot break out of the header value.
+  local safe = token:gsub("\\", "\\\\"):gsub('"', '\\"'):gsub("[\r\n]", "")
+  return 'header = "Authorization: Bearer ' .. safe .. '"\n'
 end
 
 function M.curl_args(method, path, body_path, stream, has_auth, header_path)
@@ -348,6 +356,8 @@ function M.stream(messages, handlers)
   local saw_reasoning = false
   local saw_content = false
   local full_text = ""
+  -- Only the tail is kept: the final check needs the last event or error body,
+  -- not the whole reply, and unbounded concatenation is quadratic.
   local raw = ""
   local stopped = false
   local finished = false
@@ -358,6 +368,9 @@ function M.stream(messages, handlers)
       return
     end
     raw = raw .. chunk
+    if #raw > RAW_TAIL_BYTES * 2 then
+      raw = raw:sub(-RAW_TAIL_BYTES)
+    end
     local events = sse.feed(parser, chunk)
     for _, ev in ipairs(events) do
       if stopped or finished then

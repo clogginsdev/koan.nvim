@@ -3,7 +3,10 @@ local config = require("koan.config")
 local M = {}
 
 local EXA_URL = "https://api.exa.ai/search"
-local TIMEOUT = tostring(8)
+local function timeout()
+  local t = config.options.timeout_seconds
+  return tostring(type(t) == "number" and t or 8)
+end
 local MISS_TTL = 24 * 60 * 60
 local DEVNULL = vim.fn.has("win32") == 1 and "NUL" or "/dev/null"
 
@@ -199,7 +202,7 @@ end
 
 local function check_args(method, url)
   local args = method == "HEAD" and { "curl", "-sS", "-I" } or { "curl", "-sS", "-X", "GET" }
-  vim.list_extend(args, { "--connect-timeout", TIMEOUT, "--max-time", TIMEOUT, "-o", DEVNULL, "-w", "\n%{http_code}", "--", url })
+  vim.list_extend(args, { "--connect-timeout", timeout(), "--max-time", timeout(), "-o", DEVNULL, "-w", "\n%{http_code}", "--", url })
   return args
 end
 
@@ -275,7 +278,7 @@ function M.search_exa(query, include_domains, callback)
     local body_path = vim.fn.tempname()
     vim.fn.writefile({ vim.json.encode(body) }, body_path, "b")
     local args = {
-      "curl", "-sS", "--connect-timeout", TIMEOUT, "--max-time", TIMEOUT,
+      "curl", "-sS", "--connect-timeout", timeout(), "--max-time", timeout(),
       "-X", "POST", EXA_URL, "-H", "Content-Type: application/json",
       "-w", "\n%{http_code}", "-K", "-", "--data-binary", "@" .. body_path,
     }

@@ -86,7 +86,25 @@ local function run_coach_action(fn)
   fn(item)
 end
 
+local startup_checked = false
+
+-- The provider check hits the network, so it waits until Koan is first used
+-- instead of running on every Neovim start.
+local function maybe_check_models()
+  if startup_checked or config.options.check_on_startup == false then
+    return
+  end
+  startup_checked = true
+  provider.check_models(function(ok, msg, level)
+    if not ok then
+      local lvl = level == "warn" and vim.log.levels.WARN or vim.log.levels.ERROR
+      vim.notify("koan: " .. msg, lvl)
+    end
+  end)
+end
+
 local function dispatch(sub, cmd)
+  maybe_check_models()
   sub = (sub and sub ~= "") and sub or "toggle"
 
   if sub == "toggle" then
@@ -299,6 +317,7 @@ local function setup_keymaps()
 end
 
 function M.setup(opts)
+  startup_checked = false
   config.setup(opts)
   highlights.setup()
 
@@ -324,15 +343,6 @@ function M.setup(opts)
     end,
   })
   coach.attach(vim.api.nvim_get_current_buf())
-
-  if config.options.check_on_startup ~= false then
-    provider.check_models(function(ok, msg, level)
-      if not ok then
-        local lvl = level == "warn" and vim.log.levels.WARN or vim.log.levels.ERROR
-        vim.notify("koan: " .. msg, lvl)
-      end
-    end)
-  end
 end
 
 return M

@@ -129,4 +129,35 @@ function T.trims_file_context_from_end_when_over_max_context_tokens()
   config.setup()
 end
 
+function T.drops_oldest_history_when_file_context_alone_is_over_limit()
+  config.setup({ max_context_tokens = 200 })
+  local long_turn = string.rep("history detail ", 40)
+  local msgs = prompts.messages({
+    path = "big.lua",
+    filetype = "lua",
+    text = string.rep("local line = 1234567890\n", 40),
+    history = {
+      { role = "user", content = "OLDEST " .. long_turn },
+      { role = "assistant", content = "MIDDLE " .. long_turn },
+      { role = "user", content = "NEWEST " .. long_turn },
+    },
+    mode = "ask",
+    question = "Why does this fail?",
+  })
+
+  local joined = table.concat(vim.tbl_map(function(m) return m.content end, msgs), "\n")
+  h.eq(joined:find("OLDEST", 1, true), nil, "oldest history turn should be dropped first")
+  h.ok(joined:find("NEWEST", 1, true) ~= nil or joined:find("Why does this fail?", 1, true) ~= nil)
+  h.eq(msgs[1].role, "system")
+  h.eq(msgs[#msgs].role, "user")
+
+  local total = 0
+  for _, m in ipairs(msgs) do
+    total = total + config.estimate_tokens(m.content)
+  end
+  h.ok(total <= 200, "messages must stay within max_context_tokens")
+
+  config.setup()
+end
+
 return T

@@ -11,6 +11,7 @@ local function with_temp_path(body)
   end
 
   local ok, err = pcall(body, tmp)
+  history.flush()
   history.path = orig
   pcall(os.remove, tmp)
 
@@ -95,6 +96,27 @@ function T.save_upserts_by_id()
     h.eq(#loaded[1].turns, 2)
     h.eq(loaded[1].turns[2].content, "updated reply")
     h.eq(loaded[2].id, 2)
+  end)
+end
+
+function T.save_flushes_to_disk_and_keeps_cache_consistent()
+  with_temp_path(function(tmp)
+    history.save({
+      id = 7,
+      file = "c.lua",
+      source = "sidebar",
+      created = 300,
+      mode = "ask",
+      turns = { { role = "user", content = "persist me" } },
+    })
+
+    h.eq(vim.fn.filereadable(tmp), 0, "save should not block on disk writes")
+    h.eq(history.load()[1].id, 7, "cache should serve reads before the write lands")
+
+    history.flush()
+    local decoded = vim.json.decode(table.concat(vim.fn.readfile(tmp), "\n"))
+    h.eq(decoded[1].id, 7)
+    h.eq(decoded[1].turns[1].content, "persist me")
   end)
 end
 

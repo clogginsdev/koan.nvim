@@ -751,4 +751,10 @@ function T.health_warns_on_missing_key_and_unsupported_models()
   end
 end
 
+function T.auth_config_escapes_quotes_and_newlines()
+  local auth = provider.auth_config('ab"cd\\ef\ngh')
+  h.ok(auth ~= nil)
+  h.eq(auth, 'header = "Authorization: Bearer ab\\"cd\\\\efgh"\n')
+end
+
 return T

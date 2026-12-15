@@ -28,20 +28,43 @@ local function trim_end(text, max_bytes)
   return text:sub(1, keep) .. ellipsis
 end
 
-local function trim_file_context(list)
-  local limit = config.max_context_tokens()
+local function total_tokens(list)
   local total = 0
   for _, msg in ipairs(list) do
     total = total + config.estimate_tokens(msg.content)
   end
-  if total <= limit then
+  return total
+end
+
+-- Keep the prompt within max_context_tokens: trim the file context first,
+-- then drop the oldest history turns, then shorten the current question.
+local function fit_context(list, file_index, history_range, last_index)
+  local limit = config.max_context_tokens()
+  if total_tokens(list) <= limit then
     return
   end
 
-  local file_msg = list[2]
-  local other_tokens = total - config.estimate_tokens(file_msg.content)
-  local budget_tokens = math.max(0, limit - other_tokens)
-  file_msg.content = trim_end(file_msg.content, budget_tokens * 4)
+  local file_msg = list[file_index]
+  local others = total_tokens(list) - config.estimate_tokens(file_msg.content)
+  local budget = math.max(0, limit - others)
+  file_msg.content = trim_end(file_msg.content, budget * 4)
+
+  while total_tokens(list) > limit do
+    local from, to = history_range[1], history_range[2]
+    if from > to then
+      break
+    end
+    table.remove(list, from)
+    history_range[2] = to - 1
+    last_index = last_index - 1
+  end
+
+  if total_tokens(list) > limit then
+    local last = list[last_index]
+    local rest = total_tokens(list) - config.estimate_tokens(last.content)
+    local budget = math.max(0, limit - rest)
+    last.content = trim_end(last.content, budget * 4)
+  end
 end
 
 function M.system()
@@ -98,11 +121,13 @@ function M.messages(ctx)
     { role = "user", content = M.file_context(ctx) },
   }
 
+  local history_from = #list + 1
   if ctx.history then
     for _, entry in ipairs(ctx.history) do
       list[#list + 1] = { role = entry.role, content = entry.content }
     end
   end
+  local history_to = #list
 
   local instruction = M.mode_instruction(ctx.mode, ctx.level)
   local last_content = instruction
@@ -117,7 +142,7 @@ function M.messages(ctx)
   end
 
   list[#list + 1] = { role = "user", content = last_content }
-  trim_file_context(list)
+  fit_context(list, 2, { history_from, history_to }, #list)
   return list
 end
 

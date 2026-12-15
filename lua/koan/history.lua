@@ -6,8 +6,11 @@ function M.path()
   return vim.fn.stdpath("data") .. "/koan/history.json"
 end
 
-function M.load()
-  local path = M.path()
+local cache = { path = nil, records = nil }
+local pending = false
+local write_timer = nil
+
+local function read_records(path)
   if vim.fn.filereadable(path) == 0 then
     return {}
   end
@@ -23,6 +26,20 @@ function M.load()
   end
 
   return decoded
+end
+
+local function records()
+  local path = M.path()
+  if cache.path ~= path or cache.records == nil then
+    cache.path = path
+    cache.records = read_records(path)
+    pending = false
+  end
+  return cache.records
+end
+
+function M.load()
+  return vim.deepcopy(records())
 end
 
 local function serialize_thread(thread)
@@ -54,26 +71,94 @@ local function serialize_thread(thread)
   }
 end
 
+local function write_path(path, data)
+  vim.fn.mkdir(vim.fn.fnamemodify(path, ":h"), "p")
+  local tmp = path .. ".tmp"
+  local fd = vim.uv.fs_open(tmp, "w", 420)
+  if not fd then
+    return
+  end
+  vim.uv.fs_write(fd, data, 0)
+  vim.uv.fs_close(fd)
+  pcall(vim.uv.fs_rename, tmp, path)
+end
+
+local function write_async()
+  local path, recs = cache.path, cache.records
+  if not path or not recs then
+    return
+  end
+  local data = vim.json.encode(recs)
+  vim.fn.mkdir(vim.fn.fnamemodify(path, ":h"), "p")
+  local tmp = path .. ".tmp"
+  vim.uv.fs_open(tmp, "w", 420, function(open_err, fd)
+    if open_err or not fd then
+      return
+    end
+    vim.uv.fs_write(fd, data, 0, function()
+      vim.uv.fs_close(fd, function()
+        pcall(vim.uv.fs_rename, tmp, path)
+      end)
+    end)
+  end)
+end
+
+function M.flush()
+  if write_timer then
+    pcall(write_timer.stop, write_timer)
+    pcall(write_timer.close, write_timer)
+    write_timer = nil
+  end
+  if pending and cache.path and cache.records then
+    write_path(cache.path, vim.json.encode(cache.records))
+    pending = false
+  end
+end
+
+local function schedule_write()
+  pending = true
+  if write_timer then
+    return
+  end
+  write_timer = vim.uv.new_timer()
+  write_timer:start(
+    100,
+    0,
+    vim.schedule_wrap(function()
+      if write_timer then
+        pcall(write_timer.stop, write_timer)
+        pcall(write_timer.close, write_timer)
+        write_timer = nil
+      end
+      write_async()
+    end)
+  )
+end
+
+vim.api.nvim_create_autocmd("VimLeavePre", {
+  group = vim.api.nvim_create_augroup("KoanHistory", { clear = true }),
+  callback = M.flush,
+})
+
 function M.save(thread)
   if not thread then
     return
   end
 
   local record = serialize_thread(thread)
-  local records = M.load()
+  local existing = records()
   local updated = { record }
-  for _, existing in ipairs(records) do
-    if existing.id ~= record.id then
-      updated[#updated + 1] = existing
+  for _, old in ipairs(existing) do
+    if old.id ~= record.id then
+      updated[#updated + 1] = old
       if #updated >= MAX_RECORDS then
         break
       end
     end
   end
 
-  local path = M.path()
-  vim.fn.mkdir(vim.fn.fnamemodify(path, ":h"), "p")
-  vim.fn.writefile({ vim.json.encode(updated) }, path, "b")
+  cache.records = updated
+  schedule_write()
 end
 
 local function first_user_message(record)
