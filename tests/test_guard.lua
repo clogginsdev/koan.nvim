@@ -5,6 +5,8 @@ local provider = require("koan.provider")
 
 local T = {}
 
+local FILE_CONTEXT = "File: colors.lua\n```lua\nlocal COLORS = {}\nlocal function clamp(n)\n  return math.max(1, math.min(#COLORS, n))\nend\n```"
+
 local function with_decide(fn, body)
   local orig = provider.decide
   provider.decide = fn
@@ -76,10 +78,7 @@ function T.always_code_returns_hold_back_after_max_regenerations()
 
     h.eq(got_err, nil)
     h.eq(attempts, { 1, 2, 3 })
-    h.eq(
-      got_text,
-      "I started to write code for you there, so I held it back. Try <leader>pn for the next hint."
-    )
+    h.eq(got_text, guard.HOLD_BACK)
   end)
 end
 
@@ -140,7 +139,7 @@ function T.clamp_fence_is_blocked_even_when_snap_scores_low()
     cb(nil, 0.08)
   end, function()
     local check_err, is_code
-    guard.check(CLAMP_FENCE, "file ctx", function(err, flagged)
+    guard.check(CLAMP_FENCE, FILE_CONTEXT, function(err, flagged)
       check_err, is_code = err, flagged
     end)
     h.eq(check_err, nil)
@@ -150,14 +149,11 @@ function T.clamp_fence_is_blocked_even_when_snap_scores_low()
     local run_err, run_text
     guard.run(function(_, on_text)
       on_text(nil, CLAMP_FENCE)
-    end, "file ctx", function(err, text)
+    end, FILE_CONTEXT, function(err, text)
       run_err, run_text = err, text
     end)
     h.eq(run_err, nil)
-    h.eq(
-      run_text,
-      "I started to write code for you there, so I held it back. Try <leader>pn for the next hint."
-    )
+    h.eq(run_text, guard.HOLD_BACK)
     h.eq(decide_calls, 0)
   end)
 
@@ -258,7 +254,7 @@ function T.non_subq_routes_to_yes_no_complete_and_blocks_on_error_or_garbage()
     got_err, got_text = nil, nil
     guard.run(function(_, on_text)
       on_text(nil, CLAMP_FENCE)
-    end, "file ctx", function(err, text)
+    end, FILE_CONTEXT, function(err, text)
       got_err, got_text = err, text
     end)
     h.eq(complete_calls, before, "looks_like_code must short-circuit non-SubQ guard")
@@ -293,6 +289,81 @@ function T.yes_no_guard_passes_max_tokens_512()
     h.eq(is_code, false)
     h.eq(captured_opts.max_tokens, 512)
   end)
+end
+
+
+local EXAMPLE_FENCE = table.concat({
+  "Think of it like a fence around a value:",
+  "",
+  "```lua",
+  "local function limit(value, maximum)",
+  "  if value > maximum then",
+  "    return maximum",
+  "  end",
+  "  return value",
+  "end",
+  "```",
+  "",
+  "What should happen when the value is already below the maximum?",
+}, "\n")
+
+function T.allows_illustrative_example_code_but_blocks_new_file_code()
+  config.setup({ guard = { enabled = true, threshold = 0.5, max_regenerations = 1 } })
+
+  with_decide(function(_, _, _, _, cb)
+    cb(nil, 0.05)
+  end, function()
+    h.eq(guard.looks_like_code(EXAMPLE_FENCE), true, "example still contains code")
+    h.eq(guard.targets_file_code(EXAMPLE_FENCE, FILE_CONTEXT), false, "example must not look like file code")
+    local check_err, is_code
+    guard.check(EXAMPLE_FENCE, FILE_CONTEXT, function(err, flagged)
+      check_err, is_code = err, flagged
+    end)
+    h.eq(check_err, nil)
+    h.eq(is_code, false)
+
+    local run_err, run_text
+    guard.run(function(_, on_text)
+      on_text(nil, EXAMPLE_FENCE)
+    end, FILE_CONTEXT, function(err, text)
+      run_err, run_text = err, text
+    end)
+    h.eq(run_err, nil)
+    h.eq(run_text, EXAMPLE_FENCE, "illustrative example code must be shown")
+  end)
+
+  local fix = table.concat({
+    "Change the helper to:",
+    "```lua",
+    "local function clamp(n)",
+    "  return math.max(0, math.min(#COLORS, n))",
+    "end",
+    "```",
+  }, "\n")
+
+  with_decide(function(_, _, _, _, cb)
+    cb(nil, 0.0)
+  end, function()
+    h.eq(guard.targets_file_code(fix, FILE_CONTEXT), true, "rewritten file code must be detected")
+    local check_err, is_code
+    guard.check(fix, FILE_CONTEXT, function(err, flagged)
+      check_err, is_code = err, flagged
+    end)
+    h.eq(check_err, nil)
+    h.eq(is_code, true)
+
+    local run_err, run_text
+    guard.run(function(_, on_text)
+      on_text(nil, fix)
+    end, FILE_CONTEXT, function(err, text)
+      run_err, run_text = err, text
+    end)
+    h.eq(run_err, nil)
+    h.eq(run_text, guard.HOLD_BACK, "new code for the user's file must be held back")
+  end)
+
+  local quote = "Your line `local function clamp(n)` declares the helper; what does it return?"
+  h.eq(guard.targets_file_code(quote, FILE_CONTEXT), false, "quoting an existing file line is allowed")
 end
 
 return T

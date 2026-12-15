@@ -6,7 +6,7 @@ local M = {}
 local STUCK_LEVELS = {
   [1] = "Hint level 1/3 (question): ask one focused guiding question to help the user see what is happening. Give only this level.",
   [2] = "Hint level 2/3 (concept): explain the underlying concept without naming the exact fix. Give only this level.",
-  [3] = "Hint level 3/3 (where to look): point to the specific place in the code to examine without writing any code. Give only this level.",
+  [3] = "Hint level 3/3 (where to look): point to the specific place in the code to examine without writing the fix or solution code for their file. Give only this level.",
 }
 
 local function trim_end(text, max_bytes)
@@ -70,10 +70,10 @@ end
 function M.system()
   return table.concat({
     "You are a coding coach helping the user write their own code.",
-    "Never write code that belongs in the user's file, not even a single line or a fix.",
-    "You may quote official docs (name the source, official docs or MDN first) or show a general example on different data.",
+    "Never write the exact code, fix, or patch that belongs in the user's file, not even a single line.",
+    "You may quote official docs (name the source, official docs or MDN first) or show short example code that illustrates the idea using different names, values, or data from the user's file.",
     "Ask guiding questions and keep replies short.",
-    'When asked to write the code, reply exactly with "'
+    'When asked to write the code for their file, reply exactly with "'
       .. decline.TEXT
       .. '" and offer the next hint.',
   }, "\n")
@@ -84,13 +84,13 @@ function M.mode_instruction(mode, level)
     local n = math.max(1, math.min(3, level or 1))
     return STUCK_LEVELS[n]
   elseif mode == "start" then
-    return "Give the first 3 steps: short title + one guiding question each. Do not write code."
+    return "Give the first 3 steps: short title + one guiding question each. Do not write code for the user's file."
   elseif mode == "more_steps" then
-    return "Give the next 3 steps: short title + one guiding question each. Do not write code."
+    return "Give the next 3 steps: short title + one guiding question each. Do not write code for the user's file."
   elseif mode == "example" then
-    return "Explain the idea with a short quote from official docs (name the source) and a general example on different data. Do not write code for the user's file."
+    return "Explain the idea with a short quote from official docs (name the source) and short example code using different names or data from the user's file. Do not write code that belongs in the user's file."
   end
-  return "Answer the user's question as a coding coach without writing code for their file."
+  return "Answer the user's question as a coding coach. Use short illustrative examples when helpful, but do not write the exact code or fix for the user's file."
 end
 
 function M.file_context(ctx)

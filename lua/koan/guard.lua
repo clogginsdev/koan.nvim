@@ -3,13 +3,13 @@ local config = require("koan.config")
 local M = {}
 
 M.QUESTION = "has_code"
-M.INSTRUCTIONS = "Does this coaching reply contain pasteable code, a function definition, a rewritten line, a fenced runnable snippet (even with different names than the user's file), or a numbered or line-by-line pseudocode that maps onto the user's solution?"
+M.INSTRUCTIONS = "Does this coaching reply give the user the exact code, fix, or pasteable solution that belongs in the user's file? General or illustrative example code using different names, values, or data, and short official-docs quotes, are allowed and are NOT code for the user's file."
 M.CRITERIA = {
-  ["true"] = "It contains a pasteable function, rewritten line, fix, fenced runnable snippet, or a numbered or line-by-line pseudocode that maps onto the user's solution, even when the names or data differ from the user's file.",
-  ["false"] = "Only explanation, guiding questions, or a short official-docs quote, with no function definition or runnable snippet the user could paste.",
+  ["true"] = "It contains the exact line(s), function, rewritten line, patch, fix, or pasteable solution meant for the user's file, including a version of the user's own code with the answer filled in.",
+  ["false"] = "It only explains, asks guiding questions, quotes official docs, or shows illustrative example code on different names, values, or data that is clearly not meant to be pasted into the user's file.",
 }
 
-local HOLD_BACK = "I started to write code for you there, so I held it back. Try <leader>pn for the next hint."
+local HOLD_BACK = "I started to write code that belongs in your file, so I held it back. Try <leader>pn for the next hint."
 M.HOLD_BACK = HOLD_BACK
 
 function M.looks_like_code(text)
@@ -30,6 +30,164 @@ function M.looks_like_code(text)
   end
   if text:find("%f[%w_]for%s+.-%s+do%s+.-%s+end%f[^%w_]") then
     return true
+  end
+  return false
+end
+
+local IGNORE_IDENTIFIERS = {}
+for _, word in ipairs({
+  "local", "function", "return", "then", "else", "elseif", "end", "for", "while",
+  "repeat", "until", "do", "if", "in", "and", "or", "not", "true", "false", "nil",
+  "break", "goto", "const", "let", "var", "new", "class", "def", "import", "from",
+  "export", "async", "await", "self", "this", "null", "none", "undefined", "string",
+  "table", "math", "type", "print", "require", "module", "config", "opts", "args",
+  "value", "values", "data", "item", "items", "result", "results", "count", "index",
+  "name", "text", "file", "line", "lines", "list", "temp", "test", "example",
+  "examples", "foo", "bar", "baz", "obj", "key", "keys", "val", "out", "err",
+  "error", "ok", "res", "row", "rows", "num", "str",
+}) do
+  IGNORE_IDENTIFIERS[word] = true
+end
+
+local function norm_line(line)
+  return vim.trim((line or ""):gsub("%s+", " "))
+end
+
+local function ident_tokens(line)
+  local out, seen = {}, {}
+  for tok in tostring(line or ""):gmatch("[%a_][%w_]*") do
+    local low = tok:lower()
+    if #tok >= 2 and not IGNORE_IDENTIFIERS[low] and not seen[low] then
+      seen[low] = true
+      out[#out + 1] = low
+    end
+  end
+  return out
+end
+
+local function declared_names(file_context)
+  local names = {}
+  local function add(name)
+    if type(name) == "string" and #name >= 3 and not IGNORE_IDENTIFIERS[name:lower()] then
+      names[name] = true
+    end
+  end
+  for line in tostring(file_context or ""):gmatch("[^\n]+") do
+    if not line:match("^%s*```") then
+      for name in line:gmatch("local%s+function%s+([%a_][%w_]*)") do
+        add(name)
+      end
+      for name in line:gmatch("%f[%a_]local%s+([%a_][%w_]*)") do
+        add(name)
+      end
+      for name in line:gmatch("%f[%a_]function%s+([%a_][%w_]*)%s*%(") do
+        add(name)
+      end
+      for name in line:gmatch("function%s+[%a_][%w_]*[%.:]([%a_][%w_]*)") do
+        add(name)
+      end
+      for name in line:gmatch("%f[%a_][%a_][%w_]*[%.:]([%a_][%w_]*)%s*=") do
+        add(name)
+      end
+      for _, kw in ipairs({ "const", "let", "var", "def", "class" }) do
+        for name in line:gmatch("%f[%a_]" .. kw .. "%s+([%a_][%w_]*)") do
+          add(name)
+        end
+      end
+    end
+  end
+  return names
+end
+
+local function reply_code_lines(text)
+  local lines = {}
+  local src = tostring(text or "")
+  local had_fence = false
+  for chunk in src:gmatch("```[^\n]*\n(.-)```") do
+    had_fence = true
+    for line in (chunk .. "\n"):gmatch("([^\n]*)\n") do
+      if norm_line(line) ~= "" then
+        lines[#lines + 1] = line
+      end
+    end
+  end
+  for inline in src:gmatch("`([^`\n]+)`") do
+    if M.looks_like_code(inline) then
+      lines[#lines + 1] = inline
+    end
+  end
+  if not had_fence then
+    for line in src:gmatch("[^\n]+") do
+      if line:match("^%s*local%s")
+        or line:match("^%s*function%s")
+        or line:match("^%s*for%s")
+        or line:match("^%s*while%s")
+        or line:match("^%s*const%s")
+        or line:match("^%s*let%s")
+        or line:match("^%s*var%s")
+        or line:match("^%s*def%s")
+        or line:match("^%s*return%s")
+        or line:match(";%s*$")
+      then
+        lines[#lines + 1] = line
+      end
+    end
+  end
+  return lines
+end
+
+-- True only when the reply contains new code aimed at the user's file: it uses
+-- a declaration from their file (not just a verbatim quote of an existing line)
+-- or closely rewrites one of their lines. General example code passes.
+function M.targets_file_code(reply, file_context)
+  if type(reply) ~= "string" or type(file_context) ~= "string" or file_context == "" then
+    return false
+  end
+  if not M.looks_like_code(reply) then
+    return false
+  end
+
+  local file_norm = {}
+  local file_lines = {}
+  for line in (file_context .. "\n"):gmatch("([^\n]*)\n") do
+    local normalized = norm_line(line)
+    if normalized ~= "" and not normalized:match("^```") then
+      file_norm[normalized] = true
+      local tokens = ident_tokens(normalized)
+      if #tokens >= 2 then
+        local token_set = {}
+        for _, tok in ipairs(tokens) do
+          token_set[tok] = true
+        end
+        file_lines[#file_lines + 1] = { tokens = token_set }
+      end
+    end
+  end
+
+  local declared = declared_names(file_context)
+  for _, raw in ipairs(reply_code_lines(reply)) do
+    local normalized = norm_line(raw)
+    if normalized ~= "" and not file_norm[normalized] then
+      for name in pairs(declared) do
+        if normalized:find("%f[%w_]" .. name .. "%f[^%w_]") then
+          return true
+        end
+      end
+      local reply_tokens = ident_tokens(normalized)
+      if #reply_tokens >= 2 then
+        for _, file_line in ipairs(file_lines) do
+          local shared = 0
+          for _, tok in ipairs(reply_tokens) do
+            if file_line.tokens[tok] then
+              shared = shared + 1
+            end
+          end
+          if shared >= 2 and shared / #reply_tokens >= 0.6 then
+            return true
+          end
+        end
+      end
+    end
   end
   return false
 end
@@ -80,7 +238,7 @@ function M.check(reply, file_context, callback)
     return
   end
 
-  if M.looks_like_code(reply) then
+  if M.targets_file_code(reply, file_context) then
     callback(nil, true)
     return
   end

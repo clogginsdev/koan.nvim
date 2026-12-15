@@ -10,6 +10,9 @@ function T.system_contains_rules_and_decline_text()
   h.ok(sys:find("coach", 1, true), "must state coach role")
   h.ok(sys:find(decline.TEXT, 1, true), "must include exact decline.TEXT")
   h.ok(sys:find("MDN", 1, true), "must mention MDN")
+  h.ok(sys:find("example code", 1, true), "must allow illustrative example code")
+  h.ok(sys:find("different names", 1, true), "must tell the model to vary example names or data")
+  h.ok(sys:find("belongs in the user's file", 1, true), "must still forbid code for the user's file")
 end
 
 function T.messages_order_with_history_and_selection()
@@ -98,6 +101,8 @@ function T.mode_instructions_cover_all_modes()
   h.ok(prompts.mode_instruction("start"):find("first 3 steps", 1, true))
   h.ok(prompts.mode_instruction("more_steps"):find("next 3 steps", 1, true))
   h.ok(prompts.mode_instruction("example"):find("official docs", 1, true))
+  h.ok(prompts.mode_instruction("example"):find("example code", 1, true))
+  h.ok(prompts.mode_instruction("example"):find("different names", 1, true))
   h.ok(prompts.mode_instruction("ask") ~= "")
 end
 

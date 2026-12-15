@@ -205,11 +205,11 @@ Run `:checkhealth koan` to verify `curl`, API key configuration (warned if missi
 
 ## How it stays code-free
 
-Every request sends system instructions forbidding code or fixes for your file, and direct requests to write code are caught locally with:
+Every request sends system instructions forbidding code or fixes that belong in your file; short illustrative examples on different names or data are allowed. Direct requests to write the code for your file are caught locally with:
 
 > I won't write it for you. It sticks much better when the code is yours, and you're close.
 
-Before any model reply is displayed, Koan runs a no-code guard. On SubQ (`api.subq.ai`), it uses SubQ Snap (`guard_model`); on all other providers, it makes a short yes/no check with the same configured model. If the guard detects code meant for your file, Koan regenerates the answer up to `guard.max_regenerations` times and holds the reply back if it still contains code (or if the non-SubQ guard call fails or cannot be parsed).
+Before any model reply is displayed, Koan runs a code guard. On SubQ (`api.subq.ai`), it uses SubQ Snap (`guard_model`); on all other providers, it makes a short yes/no check with the same configured model. The guard allows general example code and documentation quotes, but blocks exact code, fixes, or solutions for your file. If it detects code meant for your file, Koan regenerates the answer up to `guard.max_regenerations` times and holds the reply back if it still contains code (or if the non-SubQ guard call fails or cannot be parsed).
 
 Because of this check, a reply shows up once it is complete and checked. While it arrives, the sidebar winbar shows a spinner with "thinking" or "streaming".
 
