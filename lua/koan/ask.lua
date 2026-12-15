@@ -196,9 +196,7 @@ function M.build_lines(thread, width, max_height, scroll)
 
     if thread then
       if thread.status == "thinking" or thread.status == "streaming" then
-        for _, parts in ipairs(loader.cube_parts(loader_tick, thread.status)) do
-          body[#body + 1] = make_parts_row(parts)
-        end
+        body[#body + 1] = make_parts_row(loader.parts(thread.status, loader_tick))
         body[#body + 1] = { text = "", hls = {} }
       elseif thread.status == "offline" then
         local msg = "✕ Can't reach " .. (config.options.model_name or "SubQ Savant")
@@ -513,8 +511,8 @@ function M.redraw(thread)
     if not loader_timer then
       loader_timer = vim.uv.new_timer()
       loader_timer:start(
-        120,
-        120,
+        100,
+        100,
         vim.schedule_wrap(function()
           if not state or not state.thread then
             stop_loader_timer()
