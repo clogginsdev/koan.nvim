@@ -24,6 +24,8 @@ local spinner_idx = 1
 local RENDER_INTERVAL_MS = 50
 local render_timer = nil
 local pending_thread = nil
+local closing = false
+local rendered_thread = nil
 
 local function is_koan_win(win)
   if not win or not vim.api.nvim_win_is_valid(win) then
@@ -201,7 +203,7 @@ local function update_input_extmarks()
   local last_row = math.max(0, #lines - 1)
   vim.api.nvim_buf_set_extmark(input_buf, INPUT_NS, last_row, 0, {
     virt_lines = {
-      { { "<CR> send · <C-s> send in insert · q close", "KoanMuted" } },
+      { { "<CR> send · <C-j> newline · q close", "KoanMuted" } },
     },
   })
 end
@@ -255,9 +257,13 @@ local function apply_win_options(win, is_input)
   vim.wo[win].number = false
   vim.wo[win].relativenumber = false
   vim.wo[win].signcolumn = "no"
+  vim.wo[win].foldcolumn = "0"
+  vim.wo[win].statuscolumn = ""
+  vim.wo[win].list = false
+  vim.wo[win].cursorline = false
   vim.wo[win].wrap = true
   vim.wo[win].linebreak = true
-  vim.wo[win].winfixwidth = true
+  vim.wo[win].winfixwidth = not is_input
 end
 
 local function setup_buffer_base(buf)
@@ -327,6 +333,12 @@ local function ensure_transcript_buf()
     end
   end, "Koan: stop request")
   map("<CR>", jump_from_transcript, "Koan: jump to line")
+  map("i", function()
+    M.focus_input()
+  end, "Koan: type a message")
+  map("a", function()
+    M.focus_input()
+  end, "Koan: type a message")
   map("1", function()
     pick_if_empty("start")
   end, "Koan: get started")
@@ -367,10 +379,16 @@ local function ensure_input_buf()
   end
 
   map("n", "<CR>", submit_from_input, "Koan: send message")
-  map("i", "<C-s>", function()
-    vim.cmd("stopinsert")
-    submit_from_input()
-  end, "Koan: send message")
+  map("i", "<CR>", submit_from_input, "Koan: send message")
+  map("n", "1", function()
+    pick_if_empty("start")
+  end, "Koan: get started")
+  map("n", "2", function()
+    pick_if_empty("stuck")
+  end, "Koan: get a hint")
+  map("n", "3", function()
+    pick_if_empty("review")
+  end, "Koan: review file")
   map("n", "q", M.close, "Koan: close sidebar")
   map("n", "<C-c>", function()
     if chat.current then
@@ -406,10 +424,17 @@ function M.open()
 
   local tbuf = ensure_transcript_buf()
   local ibuf = ensure_input_buf()
-  local width = math.max(20, math.floor(vim.o.columns * (config.options.sidebar.width or 0.33)))
+  local cols = math.max(1, vim.o.columns)
+  local frac = tonumber(config.options.sidebar.width) or 0.33
+  local width = math.floor(cols * frac)
+  width = math.max(10, math.min(width, math.max(10, cols - 20)))
 
+  local position = config.options.sidebar.position
+  if position ~= "left" and position ~= "right" then
+    position = "right"
+  end
   transcript_win = vim.api.nvim_open_win(tbuf, false, {
-    split = config.options.sidebar.position,
+    split = position,
     win = -1,
     width = width,
   })
@@ -423,29 +448,76 @@ function M.open()
   apply_win_options(input_win, true)
   vim.wo[input_win].winfixheight = true
 
+  local function watch(win)
+    vim.api.nvim_create_autocmd("WinClosed", {
+      group = AUGROUP,
+      pattern = tostring(win),
+      once = true,
+      callback = function()
+        if closing then
+          return
+        end
+        vim.schedule(function()
+          if not closing then
+            M.close()
+          end
+        end)
+      end,
+    })
+  end
+  watch(transcript_win)
+  watch(input_win)
+
   M.render(chat.current)
   update_input_extmarks()
 end
 
 function M.close()
+  if closing then
+    return
+  end
+  closing = true
+  pcall(vim.cmd, "stopinsert")
   stop_spinner()
   stop_render_timer()
-  if input_win and vim.api.nvim_win_is_valid(input_win) then
-    pcall(vim.api.nvim_win_close, input_win, true)
-  end
-  if transcript_win and vim.api.nvim_win_is_valid(transcript_win) then
-    pcall(vim.api.nvim_win_close, transcript_win, true)
-  end
-  input_win = nil
+
+  local t, i = transcript_win, input_win
+  local cur = vim.api.nvim_get_current_win()
   transcript_win = nil
+  input_win = nil
+
+  if cur == t or cur == i then
+    local code = M.code_win()
+    if code and vim.api.nvim_win_is_valid(code) and code ~= t and code ~= i then
+      pcall(vim.api.nvim_set_current_win, code)
+    end
+  end
+  if i and vim.api.nvim_win_is_valid(i) then
+    pcall(vim.api.nvim_win_close, i, true)
+  end
+  if t and vim.api.nvim_win_is_valid(t) then
+    pcall(vim.api.nvim_win_close, t, true)
+  end
   restore_code_win()
+  closing = false
+end
+
+function M.is_focused()
+  local cur = vim.api.nvim_get_current_win()
+  return (transcript_win ~= nil and cur == transcript_win)
+    or (input_win ~= nil and cur == input_win)
 end
 
 function M.toggle()
   if M.is_open() then
-    M.close()
+    if M.is_focused() then
+      M.close()
+    else
+      M.focus_input()
+    end
   else
     M.open()
+    M.focus_input()
   end
 end
 
@@ -493,6 +565,13 @@ local function render_now(thread)
   local at_bottom = cursor_row >= old_count
 
   local current = chat.current
+  if current ~= rendered_thread then
+    rendered_thread = current
+    if input_buf and vim.api.nvim_buf_is_valid(input_buf) then
+      vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, { "" })
+      input_placeholder = nil
+    end
+  end
   local width = vim.api.nvim_win_get_width(transcript_win)
   local lines, hls = M.build_lines(current, width)
 
@@ -552,8 +631,9 @@ function M.render(thread)
     RENDER_INTERVAL_MS,
     0,
     vim.schedule_wrap(function()
+      local thread = pending_thread or chat.current
       stop_render_timer()
-      render_now(pending_thread or chat.current)
+      render_now(thread)
     end)
   )
 end

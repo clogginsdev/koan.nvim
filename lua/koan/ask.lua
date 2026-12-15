@@ -453,10 +453,13 @@ local function move_to_sidebar()
     return
   end
   local thread = state.thread
+  local sel = thread and thread.selection
   vim.cmd("stopinsert")
   close_float(false)
   sidebar.open()
   sidebar.render(thread)
+  local placeholder = sel and string.format("Ask about L%d–%d…", sel.start_line, sel.end_line) or nil
+  sidebar.focus_input(placeholder)
 end
 
 function M.open(to_sidebar)
