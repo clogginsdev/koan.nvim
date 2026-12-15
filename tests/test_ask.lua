@@ -98,7 +98,7 @@ function T.build_lines_compact_answer_and_scrolls_long_body()
     "How many tokens get added on that call?",
   }, "\n")
   local wrapped, _, wrapped_input = ask.build_lines(thread, 60)
-  h.ok(#wrapped <= 14, "first exchange must fit within MAX_HEIGHT")
+  h.ok(#wrapped <= ask.MAX_HEIGHT, "first exchange must fit within MAX_HEIGHT")
   h.eq(wrapped[3], "you  why does this fill up so fast after a pause?")
   h.ok(has_line(wrapped, "How many tokens get added on that call?"))
   h.ok(has_line(wrapped, "Hint 1/3  question"))
@@ -110,7 +110,7 @@ function T.build_lines_compact_answer_and_scrolls_long_body()
     thread.turns[#thread.turns + 1] = { role = "assistant", content = "Reply line " .. i, time = 0 }
   end
   local clipped, _, clipped_input = ask.build_lines(thread, 60)
-  h.ok(#clipped <= 14, "height must cap at 14 rows")
+  h.ok(#clipped <= ask.MAX_HEIGHT, "height must cap at MAX_HEIGHT rows")
   h.eq(clipped[3], "you  Follow-up 6")
   h.eq(clipped[clipped_input], "› ")
   h.eq(clipped[#clipped], "n next hint · <C-o> move to sidebar · q close")
@@ -122,7 +122,7 @@ function T.build_lines_compact_answer_and_scrolls_long_body()
   end
   thread.turns[#thread.turns] = { role = "assistant", content = table.concat(long_lines, "\n"), time = 0 }
   local long_clipped, _, long_input = ask.build_lines(thread, 60)
-  h.ok(#long_clipped <= 14, "long reply must cap at 14 rows")
+  h.ok(#long_clipped <= ask.MAX_HEIGHT, "long reply must cap at MAX_HEIGHT rows")
   h.ok(long_clipped[1]:find("Ask about L34–39", 1, true), "title must stay visible on long follow-up")
   h.ok(has_line(long_clipped, "Hint 1/3  question"), "hint must stay visible on long follow-up")
   h.eq(long_clipped[long_input], "› ")
@@ -248,17 +248,17 @@ function T.build_lines_strips_fences_and_caps_long_single_reply()
   h.eq(thread.turns[2].content, raw, "fence stripping must be display-only")
 
   local long_reply = {}
-  for i = 1, 16 do
+  for i = 1, ask.MAX_HEIGHT + 10 do
     long_reply[i] = string.format("Answer line %02d", i)
   end
   thread.turns[2].content = table.concat(long_reply, "\n")
   local capped, _, input_row = ask.build_lines(thread, 60)
-  h.ok(#capped <= 14, "single long reply must cap at MAX_HEIGHT")
+  h.ok(#capped <= ask.MAX_HEIGHT, "single long reply must cap at MAX_HEIGHT")
   h.ok(capped[1]:find("Ask about L5–8", 1, true), "title must stay visible when reply is long")
   h.ok(has_line(capped, "Hint 1/3  question"), "hint row must stay visible")
   h.eq(capped[input_row], "› ", "input row must stay visible")
   h.eq(capped[#capped], "n next hint · <C-o> move to sidebar · q close", "footer must stay visible")
-  h.ok(has_line(capped, "Answer line 16"), "tail of long assistant text must be kept")
+  h.ok(has_line(capped, string.format("Answer line %02d", ask.MAX_HEIGHT + 10)), "tail of long assistant text must be kept")
   h.eq(has_line(capped, "Answer line 01"), false, "start of long assistant text should be clipped")
 
   h.eq(has_line(capped, "you  what does this do?"), false, "you-line should clip when exchange exceeds max_body")
@@ -269,7 +269,7 @@ function T.build_lines_strips_fences_and_caps_long_single_reply()
   h.ok(has_line(smaller, "Hint 1/3  question"))
   h.eq(smaller[small_input], "› ")
   h.eq(smaller[#smaller], "n next hint · <C-o> move to sidebar · q close")
-  h.ok(has_line(smaller, "Answer line 16"))
+  h.ok(has_line(smaller, string.format("Answer line %02d", ask.MAX_HEIGHT + 10)))
 
   for _, tight_cap in ipairs({ 6, 5, 4 }) do
     local tight, _, tight_input = ask.build_lines(thread, 60, tight_cap)
@@ -373,7 +373,8 @@ function T.build_lines_scrolls_through_long_reply()
     selection = { start_line = 1, end_line = 1, lines = { "x" } },
   })
   local answer = {}
-  for i = 1, 16 do
+  local count = ask.MAX_HEIGHT + 10
+  for i = 1, count do
     answer[i] = string.format("Answer line %02d", i)
   end
   thread.turns = {
@@ -384,14 +385,14 @@ function T.build_lines_scrolls_through_long_reply()
   local tail, _, _, info = ask.build_lines(thread, 60)
   h.ok(info.max_scroll > 0, "long reply should be scrollable")
   h.eq(info.scroll, 0)
-  h.ok(has_line(tail, "Answer line 16"), "tail visible by default")
+  h.ok(has_line(tail, string.format("Answer line %02d", count)), "tail visible by default")
   h.eq(has_line(tail, "Answer line 01"), false, "start clipped by default")
   h.ok(tail[1]:find("scroll", 1, true) ~= nil, "title hints that the reply scrolls")
 
   local top, _, _, top_info = ask.build_lines(thread, 60, nil, info.max_scroll)
   h.eq(top_info.scroll, info.max_scroll)
   h.eq(has_line(top, "Answer line 01"), true, "scrolling reaches the start")
-  h.eq(has_line(top, "Answer line 16"), false, "scrolling moves past the tail")
+  h.eq(has_line(top, string.format("Answer line %02d", count)), false, "scrolling moves past the tail")
 
   local clamped, _, _, clamped_info = ask.build_lines(thread, 60, nil, info.max_scroll + 50)
   h.eq(clamped_info.scroll, info.max_scroll, "scroll offset must clamp")
@@ -421,7 +422,8 @@ function T.ask_float_scroll_keymap_moves_through_long_reply()
       selection = { start_line = 1, end_line = 1, lines = { "a" } },
     })
     local answer = {}
-    for i = 1, 16 do
+    local count = ask.MAX_HEIGHT + 10
+    for i = 1, count do
       answer[i] = string.format("Answer line %02d", i)
     end
     thread.turns = {
@@ -438,8 +440,8 @@ function T.ask_float_scroll_keymap_moves_through_long_reply()
     end
     h.ok(k_cb ~= nil, "ask float must map k to scroll up")
     local before = table.concat(vim.api.nvim_buf_get_lines(fbuf, 0, -1, false), "\n")
-    h.ok(before:find("Answer line 16", 1, true) ~= nil)
-    for _ = 1, 20 do
+    h.ok(before:find(string.format("Answer line %02d", count), 1, true) ~= nil)
+    for _ = 1, ask.MAX_HEIGHT + 20 do
       k_cb()
     end
     local after = table.concat(vim.api.nvim_buf_get_lines(fbuf, 0, -1, false), "\n")

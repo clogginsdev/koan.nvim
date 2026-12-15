@@ -12,7 +12,7 @@ local FLOAT_NS = vim.api.nvim_create_namespace("koan_ask_float")
 local PLACEHOLDER_NS = vim.api.nvim_create_namespace("koan_ask_placeholder")
 local AUGROUP = vim.api.nvim_create_augroup("KoanAsk", { clear = true })
 
-local MAX_HEIGHT = 14
+local MAX_HEIGHT = 24
 
 local INPUT_FOOTER = {
   { "<CR>", "KoanText" },
@@ -35,6 +35,7 @@ local ANSWER_FOOTER = {
 local state = nil
 
 M.place = layout.place
+M.MAX_HEIGHT = MAX_HEIGHT
 
 local function parts_text(parts)
   local out = {}
@@ -418,6 +419,20 @@ local function win_config(code_win, pos, width, sel, input_only)
   return cfg
 end
 
+local function place_popup(code_win, s, e, height)
+  local pos = layout.place(code_win, s, e, height)
+  if pos.height < height then
+    local info = vim.fn.getwininfo(code_win)[1] or {}
+    local win_h = info.height or vim.api.nvim_win_get_height(code_win)
+    local border_h = config.options.border ~= "none" and 2 or 0
+    local overlay_h = math.min(height, math.max(1, win_h - border_h))
+    if overlay_h > pos.height then
+      return { row = 0, col = pos.col, height = overlay_h }
+    end
+  end
+  return pos
+end
+
 function M.redraw(thread)
   if not state then
     return
@@ -445,7 +460,7 @@ function M.redraw(thread)
   local scroll = state.scroll or 0
   local lines, hls, input_row, scroll_info = M.build_lines(thr, width, nil, scroll)
   local height = math.min(MAX_HEIGHT, math.max(1, #lines))
-  local pos = M.place(state.code_win, sel.start_line, sel.end_line, height)
+  local pos = place_popup(state.code_win, sel.start_line, sel.end_line, height)
   if pos.height < #lines then
     lines, hls, input_row, scroll_info = M.build_lines(thr, width, pos.height, scroll)
   end
@@ -544,7 +559,7 @@ function M.open(to_sidebar)
   local width = float_width(code_win, info.textoff or 0)
   local lines, hls, input_row = M.build_lines(thread, width)
   local height = math.min(MAX_HEIGHT, math.max(1, #lines))
-  local pos = M.place(code_win, s, e, height)
+  local pos = place_popup(code_win, s, e, height)
   if pos.height < #lines then
     lines, hls, input_row = M.build_lines(thread, width, pos.height)
   end
