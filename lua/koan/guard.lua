@@ -111,11 +111,6 @@ local function reply_code_lines(text)
       end
     end
   end
-  for inline in src:gmatch("`([^`\n]+)`") do
-    if M.looks_like_code(inline) then
-      lines[#lines + 1] = inline
-    end
-  end
   if not had_fence then
     for line in src:gmatch("[^\n]+") do
       if line:match("^%s*local%s")
@@ -167,7 +162,11 @@ function M.targets_file_code(reply, file_context)
   local declared = declared_names(file_context)
   for _, raw in ipairs(reply_code_lines(reply)) do
     local normalized = norm_line(raw)
-    if normalized ~= "" and not file_norm[normalized] then
+    if normalized ~= ""
+      and not file_norm[normalized]
+      and not normalized:find("...", 1, true)
+      and not normalized:find("…", 1, true)
+    then
       for name in pairs(declared) do
         if normalized:find("%f[%w_]" .. name .. "%f[^%w_]") then
           return true

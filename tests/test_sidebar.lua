@@ -265,7 +265,7 @@ function T.build_lines_steps_thinking_and_offline()
   thread.status = "thinking"
   local lines, hls = sidebar.build_lines(thread, 56)
   h.eq(lines[#lines - 1], "tutor")
-  h.eq(lines[#lines], "▍")
+  h.eq(lines[#lines], "| thinking...")
   h.ok(has_hl(hls, "KoanTutor"))
 
   thread.status = "offline"

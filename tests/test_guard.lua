@@ -364,6 +364,20 @@ function T.allows_illustrative_example_code_but_blocks_new_file_code()
 
   local quote = "Your line `local function clamp(n)` declares the helper; what does it return?"
   h.eq(guard.targets_file_code(quote, FILE_CONTEXT), false, "quoting an existing file line is allowed")
+
+  local inline_mention = table.concat({
+    "`local M = {}` opens the module. Later, `function M.new_thread(...)` stores a field on it:",
+    "",
+    "```lua",
+    "local toolbox = {}",
+    "toolbox.name = \"demo\"",
+    "function toolbox.greet(who)",
+    "  return \"hi \" .. who",
+    "end",
+    "```",
+  }, "\n")
+  local M_CONTEXT = "File: chat.lua\n```lua\nlocal M = {}\nfunction M.new_thread(bufnr, opts)\nend\nreturn M\n```"
+  h.eq(guard.targets_file_code(inline_mention, M_CONTEXT), false, "inline mentions of file functions are not new file code")
 end
 
 return T

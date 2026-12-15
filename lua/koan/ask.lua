@@ -3,6 +3,7 @@ local config = require("koan.config")
 local hints = require("koan.hints")
 local history = require("koan.history")
 local layout = require("koan.layout")
+local loader = require("koan.loader")
 local sidebar = require("koan.sidebar")
 
 local M = {}
@@ -33,6 +34,16 @@ local ANSWER_FOOTER = {
 }
 
 local state = nil
+local loader_tick = 1
+local loader_timer = nil
+
+local function stop_loader_timer()
+  if loader_timer then
+    pcall(loader_timer.stop, loader_timer)
+    pcall(loader_timer.close, loader_timer)
+    loader_timer = nil
+  end
+end
 
 M.place = layout.place
 M.MAX_HEIGHT = MAX_HEIGHT
@@ -185,7 +196,7 @@ function M.build_lines(thread, width, max_height, scroll)
 
     if thread then
       if thread.status == "thinking" or thread.status == "streaming" then
-        body[#body + 1] = make_line_row("▍", "KoanTutor")
+        body[#body + 1] = make_line_row(loader.line(thread.status, loader_tick), "KoanTutor")
         body[#body + 1] = { text = "", hls = {} }
       elseif thread.status == "offline" then
         local msg = "✕ Can't reach " .. (config.options.model_name or "SubQ Savant")
@@ -343,6 +354,7 @@ local function close_float(save_history)
   local current = state
   state = nil
 
+  stop_loader_timer()
   vim.api.nvim_clear_autocmds({ group = AUGROUP })
   clear_selection(current.code_buf)
   if save_history and current.thread and #(current.thread.turns or {}) > 0 then
@@ -484,8 +496,41 @@ function M.redraw(thread)
     win_config(state.code_win, pos, width, sel, is_input_state(thr))
   )
 
-  local col = math.min(#"› ", #(lines[input_row] or ""))
-  pcall(vim.api.nvim_win_set_cursor, state.win, { input_row, col })
+  local cur_win = vim.api.nvim_get_current_win()
+  local mode = vim.api.nvim_get_mode().mode
+  local typing_input = cur_win == state.win
+    and mode:sub(1, 1) == "i"
+    and vim.api.nvim_win_get_cursor(state.win)[1] == input_row
+  if not typing_input then
+    local col = math.min(#"› ", #(lines[input_row] or ""))
+    pcall(vim.api.nvim_win_set_cursor, state.win, { input_row, col })
+  end
+
+  local busy = thr.status == "thinking" or thr.status == "streaming"
+  if busy then
+    if not loader_timer then
+      loader_timer = vim.uv.new_timer()
+      loader_timer:start(
+        120,
+        120,
+        vim.schedule_wrap(function()
+          if not state or not state.thread then
+            stop_loader_timer()
+            return
+          end
+          local status = state.thread.status
+          if status ~= "thinking" and status ~= "streaming" then
+            stop_loader_timer()
+            return
+          end
+          loader_tick = (loader_tick % #loader.FRAMES) + 1
+          M.redraw(state.thread)
+        end)
+      )
+    end
+  else
+    stop_loader_timer()
+  end
 end
 
 local function scroll_by(delta)

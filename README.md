@@ -211,7 +211,7 @@ Every request sends system instructions forbidding code or fixes that belong in 
 
 Before any model reply is displayed, Koan runs a code guard. On SubQ (`api.subq.ai`), it uses SubQ Snap (`guard_model`); on all other providers, it makes a short yes/no check with the same configured model. The guard allows general example code and documentation quotes, but blocks exact code, fixes, or solutions for your file. If it detects code meant for your file, Koan regenerates the answer up to `guard.max_regenerations` times and holds the reply back if it still contains code (or if the non-SubQ guard call fails or cannot be parsed).
 
-Because of this check, a reply shows up once it is complete and checked. While it arrives, the sidebar winbar shows a spinner with "thinking" or "streaming".
+Because of this check, a reply shows up once it is complete and checked. While it arrives, the sidebar winbar, transcript, and ask popup show an ASCII loader (`| / - \` with `thinking...` or `streaming...`).
 
 ## Layout
 
@@ -221,6 +221,7 @@ Because of this check, a reply shows up once it is complete and checked. While i
 - `lua/koan/provider.lua` — HTTP adapter for OpenAI-compatible chat completions, structured JSON, models, and SubQ Snap decisions.
 - `lua/koan/search.lua` — trusted docs allowlist, HEAD/GET link verification, optional Exa search, and cache.
 - `lua/koan/sse.lua` — pure server-sent-events parser for streaming replies.
+- `lua/koan/loader.lua` — ASCII loader frames and status text for in-progress replies.
 - `lua/koan/prompts.lua` — system prompt, context trimming, and cache-friendly message list builder.
 - `lua/koan/guard.lua` — no-code guardrail (SubQ Snap or yes/no model check) and regeneration loop.
 - `lua/koan/decline.lua` — detects code-writing requests and formats the decline reply.

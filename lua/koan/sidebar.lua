@@ -4,7 +4,7 @@ local transcript = require("koan.transcript")
 
 local M = {}
 
-local SPINNER = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
+local SPINNER = require("koan.loader").FRAMES
 local SIDEBAR_FILLCHARS =
   "vert: ,horiz: ,horizup: ,horizdown: ,vertleft: ,vertright: ,verthoriz: ,eob: "
 
