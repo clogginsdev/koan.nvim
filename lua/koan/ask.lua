@@ -196,7 +196,9 @@ function M.build_lines(thread, width, max_height, scroll)
 
     if thread then
       if thread.status == "thinking" or thread.status == "streaming" then
-        body[#body + 1] = make_parts_row(loader.parts(thread.status, loader_tick))
+        for _, parts in ipairs(loader.parts(thread.status, loader_tick)) do
+          body[#body + 1] = make_parts_row(parts)
+        end
         body[#body + 1] = { text = "", hls = {} }
       elseif thread.status == "offline" then
         local msg = "✕ Can't reach " .. (config.options.model_name or "SubQ Savant")
@@ -523,7 +525,7 @@ function M.redraw(thread)
             stop_loader_timer()
             return
           end
-          loader_tick = (loader_tick % #loader.FRAMES) + 1
+          loader_tick = (loader_tick % loader.CUBE_FRAMES) + 1
           M.redraw(state.thread)
         end)
       )

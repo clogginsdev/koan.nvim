@@ -267,7 +267,7 @@ function T.build_lines_steps_thinking_and_offline()
   local busy_text = table.concat(lines, "\n")
   h.ok(busy_text:find("tutor", 1, true) ~= nil, "busy state must render the tutor heading")
   h.ok(busy_text:find("thinking...", 1, true) ~= nil, "busy state must include loader text")
-  h.ok(busy_text:find("⠋", 1, true) ~= nil, "busy state must render the braille spinner")
+  h.ok(busy_text:find("⣿", 1, true) ~= nil, "busy state must render the braille cube")
   h.ok(has_hl(hls, "KoanTutor"))
 
   thread.status = "offline"
