@@ -165,9 +165,9 @@ function M.checked_json(thread, messages, name, schema, callback, ctx)
     end
   end
 
-  guard.run(generate, ctx or prompts.snapshot(thread.bufnr), function(err, text)
-    if err then
-      callback(err)
+  guard.run(generate, ctx or prompts.snapshot(thread.bufnr), function(err, text, guard_err)
+    if err or guard_err then
+      callback(err or guard_err)
       return
     end
     local ok, tbl = pcall(vim.json.decode, text)
@@ -181,7 +181,7 @@ end
 
 function M.can_send(thread)
   local buf = thread.bufnr
-  if buf and not thread.read_only and thread.file == "" and vim.api.nvim_buf_is_loaded(buf) then
+  if buf and not thread.read_only and not thread.restored and vim.api.nvim_buf_is_loaded(buf) then
     thread.file = vim.api.nvim_buf_get_name(buf)
     thread.filetype = vim.bo[buf].filetype
   end

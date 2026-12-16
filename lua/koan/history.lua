@@ -9,8 +9,12 @@ end
 local pending = {}
 
 local function read_records(path)
-  if not vim.uv.fs_stat(path) then
-    return {}
+  local stat, _, code = vim.uv.fs_stat(path)
+  if not stat then
+    return code == "ENOENT" and {} or nil
+  end
+  if stat.type ~= "file" then
+    return nil
   end
 
   local ok_read, lines = pcall(vim.fn.readfile, path)
@@ -20,7 +24,7 @@ local function read_records(path)
 
   local ok_json, decoded = pcall(vim.json.decode, table.concat(lines, "\n"))
   if not ok_json or not vim.islist(decoded) then
-    return nil
+    return {}, "corrupt"
   end
 
   return decoded
@@ -127,9 +131,19 @@ local function write(path, batch)
   end
 
   local records = batch.records
-  local disk = read_records(path)
+  local disk, status = read_records(path)
+  local function fail(message)
+    release()
+    if not batch.warned then
+      batch.warned = true
+      vim.notify("koan: " .. message .. " " .. path, vim.log.levels.WARN)
+    end
+  end
+  if not disk then
+    return fail("could not read history:")
+  end
   local ok, data = pcall(function()
-    return vim.json.encode(merge(records, assert(disk)))
+    return vim.json.encode(merge(records, disk))
   end)
   if not ok then
     release()
@@ -144,7 +158,17 @@ local function write(path, batch)
   batch.writing = true
   local function finish(err, bytes)
     local closed = vim.uv.fs_close(fd)
-    local saved = not err and bytes == #data and closed and vim.uv.fs_rename(tmp, path)
+    local ready = not err and bytes == #data and closed
+    local backup
+    if ready and status == "corrupt" then
+      backup = tmp .. ".corrupt"
+      if not vim.uv.fs_copyfile(path, backup, { excl = true }) then
+        vim.uv.fs_unlink(tmp)
+        batch.writing = false
+        return fail("could not back up corrupt history:")
+      end
+    end
+    local saved = ready and vim.uv.fs_rename(tmp, path)
     if not saved then
       vim.uv.fs_unlink(tmp)
     end
@@ -161,6 +185,9 @@ local function write(path, batch)
       end, batch.records)
       if #batch.records == 0 then
         pending[path] = nil
+      end
+      if backup then
+        vim.notify("koan: backed up corrupt history to " .. backup, vim.log.levels.WARN)
       end
     end
   end

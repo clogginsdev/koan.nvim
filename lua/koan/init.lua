@@ -82,6 +82,7 @@ local function thread_from_record(record)
     mode = record.mode or "ask",
     selection = selection,
   })
+  thread.restored = true
   if not buf then
     thread.read_only = true
     thread.status = "error"

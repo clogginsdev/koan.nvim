@@ -642,6 +642,106 @@ function T.scattered_edits_are_numbered_without_unmarked_background()
   h.eq(sent[2].content:find("unchanged_", 1, true), nil)
 end
 
+local function with_save_review(opts, lines, body)
+  local provider = require("koan.provider")
+  local complete, decide = provider.complete, provider.decide
+  local buf = vim.api.nvim_create_buf(false, true)
+  opts.review = { every_nth_save = 1 }
+  config.setup(opts)
+  coach.state(buf).snapshot = "before"
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  local sent, checks = {}, {}
+  provider.complete = function(messages, options, cb)
+    h.ok(#vim.json.encode(provider.chat_body(messages, options)) <= config.max_context_tokens() * 4)
+    sent[#sent + 1] = messages[2].content
+    cb(nil, '{"issues":[]}')
+  end
+  provider.decide = function(state, question, instructions, criteria, cb)
+    h.ok(#vim.json.encode(provider.decide_body(state, question, instructions, criteria)) <= opts.guard.max_context_tokens * 4)
+    checks[#checks + 1] = state
+    cb(nil, 0)
+  end
+  local ok, err = pcall(body, buf, sent, checks)
+  provider.complete, provider.decide = complete, decide
+  reset_state(buf)
+  vim.api.nvim_buf_delete(buf, { force = true })
+  assert(ok, err)
+end
+
+function T.save_review_batches_fit_the_guard_and_include_new_edits()
+  local lines = {}
+  for i = 1, 100 do lines[i] = "edited_" .. i .. string.rep('"', 50) end
+  with_save_review({ guard = { max_context_tokens = 2048 } }, lines, function(buf, sent, checks)
+    coach.on_save(buf)
+    h.eq(#checks, 1)
+    h.ok(not sent[1]:find(lines[100], 1, true))
+    vim.api.nvim_buf_set_lines(buf, 99, 100, false, { "newest" })
+    coach.on_save(buf)
+    h.ok(sent[2]:find("L100: newest", 1, true))
+    for _ = 1, 6 do coach.on_save(buf) end
+    h.eq(#checks, #sent)
+    h.ok(#sent < 8, "review should drain after all edits have been checked")
+    for i, source in ipairs(sent) do
+      for row in source:gmatch("L%d+: [^\n]+") do
+        h.ok(checks[i]:find(row, 1, true), "guard missed " .. row)
+      end
+    end
+    h.ok(table.concat(sent):find(lines[99], 1, true))
+  end)
+end
+
+function T.unexpectedly_long_review_retries_smaller_batches_without_publishing()
+  local opts = { guard = { max_context_tokens = 2048 } }
+  with_save_review(opts, { "first", "second", "third" }, function(buf, sent, checks)
+    local provider = require("koan.provider")
+    local complete = provider.complete
+    provider.complete = function(_, _, cb)
+      cb(nil, vim.json.encode({ issues = {}, padding = string.rep("x", 9000) }))
+    end
+    coach.on_save(buf)
+    h.eq(#checks, 0)
+    provider.complete = complete
+    vim.api.nvim_buf_set_lines(buf, 2, 3, false, { "fresh" })
+    coach.on_save(buf)
+    h.ok(sent[1]:find("L3: fresh", 1, true))
+    h.ok(not sent[1]:find("first", 1, true))
+    coach.on_save(buf)
+    h.ok(sent[2]:find("first", 1, true))
+    h.ok(sent[2]:find("second", 1, true))
+    h.eq(#checks, 2)
+  end)
+end
+
+function T.partial_reviews_track_unsent_lines_across_insertions_and_deletions()
+  local lines = {}
+  for i = 1, 100 do lines[i] = "edited_" .. i .. string.rep("x", 100) end
+  with_save_review({ max_context_tokens = 2048, guard = { enabled = false } }, lines, function(buf, sent)
+    coach.on_save(buf)
+    h.ok(not sent[1]:find(lines[90], 1, true))
+    vim.api.nvim_buf_set_lines(buf, 0, 0, false, { "inserted", "another" })
+    vim.api.nvim_buf_set_lines(buf, 80, 81, false, {})
+    for _ = 1, 4 do coach.on_save(buf) end
+    local all = table.concat(sent, "\n")
+    h.ok(all:find("L91: " .. lines[90], 1, true))
+    h.ok(not all:find(lines[79], 1, true))
+    h.ok(#sent < 5)
+  end)
+end
+
+function T.oversized_line_does_not_discard_the_rest_of_a_save()
+  for _, opts in ipairs({
+    { max_context_tokens = 2048, guard = { enabled = false } },
+    { guard = { max_context_tokens = 2048 } },
+  }) do
+    with_save_review(opts, { string.rep("z", 12000), "small change" }, function(buf, sent)
+      coach.on_save(buf)
+      coach.on_save(buf)
+      h.eq(#sent, 1)
+      h.ok(sent[1]:find("L2: small change", 1, true))
+    end)
+  end
+end
+
 function T.tight_review_budget_keeps_source_and_compact_ranges()
   local provider = require("koan.provider")
   local orig = provider.complete

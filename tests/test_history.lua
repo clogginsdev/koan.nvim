@@ -29,6 +29,38 @@ function T.load_returns_empty_when_missing_or_bad_json()
   end)
 end
 
+function T.corrupt_history_is_backed_up_before_new_threads_are_saved()
+  with_temp_path(function(tmp)
+    for id, broken in ipairs({ "{not valid json", '{"wrong":"shape"}' }) do
+      vim.fn.writefile({ broken }, tmp, "b")
+      history.save({ id = id })
+      history.flush()
+      h.eq(vim.json.decode(vim.fn.readfile(tmp)[1])[1].id, id)
+      local backups = vim.fn.glob(tmp .. ".*.corrupt", false, true)
+      h.eq(#backups, id)
+      h.ok(vim.tbl_contains(vim.tbl_map(function(path) return vim.fn.readfile(path)[1] end, backups), broken))
+    end
+    for _, path in ipairs(vim.fn.glob(tmp .. ".*.corrupt", false, true)) do
+      os.remove(path)
+    end
+  end)
+end
+
+function T.unreadable_history_is_not_treated_as_corruption()
+  with_temp_path(function(tmp)
+    vim.fn.mkdir(tmp)
+    local notify, warning = vim.notify
+    vim.notify = function(message) warning = message end
+    history.save({ id = 42 })
+    local warned = vim.wait(1000, function() return warning ~= nil end)
+    vim.notify = notify
+    h.eq(vim.fn.delete(tmp, "d"), 0)
+    history.flush()
+    h.ok(warned and warning:find("could not read history", 1, true))
+    h.eq(vim.json.decode(vim.fn.readfile(tmp)[1])[1].id, 42)
+  end)
+end
+
 function T.save_and_load_roundtrip()
   with_temp_path(function()
     local thread = {
@@ -177,6 +209,10 @@ function T.restore_resolves_the_original_file_or_stays_read_only()
       h.eq(thread.id, 23)
       h.eq(thread.selection.lines, { "from A" })
       h.eq(chat.file_context(thread), "File: " .. path .. "\nfrom A")
+      vim.api.nvim_buf_set_name(thread.bufnr, path .. ".renamed")
+      h.ok(not chat.can_send(thread))
+      vim.api.nvim_buf_set_name(thread.bufnr, path)
+      h.ok(chat.can_send(thread))
       vim.api.nvim_buf_set_lines(thread.bufnr, 0, -1, false, { "changed" })
       h.ok(not chat.can_send(thread))
       vim.cmd("Koan history")

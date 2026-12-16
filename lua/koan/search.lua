@@ -514,24 +514,30 @@ function M.extract_urls(text)
   return tokens
 end
 
-local function cleanup_stripped(text)
-  local lines = vim.split(text:gsub("%(%s*%)", ""):gsub("%[%s*%]", ""):gsub("<%s*>", ""), "\n", { plain = true })
-  for i, line in ipairs(lines) do
-    local indent, body = line:match("^(%s*)(.*)$")
-    body = body:gsub("  +", " "):gsub(" +([%.,;:!?])", "%1"):gsub("%s+$", "")
-    lines[i] = body == "" and "" or (indent .. body)
+local function strip_link(before, text, pos, first)
+  local start, open = before:match("()([%(%[])[ \t]*$")
+  local _, finish, close = text:find("^[ \t]*([%)%]])", pos)
+  if (open == "(" and close == ")") or (open == "[" and close == "]") then
+    before, pos = before:sub(1, start - 1), finish + 1
   end
-  return table.concat(lines, "\n"):gsub("\n\n\n+", "\n\n"):gsub("^\n+", ""):gsub("\n+$", "")
+  local next_char = text:sub(pos, pos)
+  if next_char == "" or next_char:match("[%s%.,;:!?]") then
+    before = before:gsub("[ \t]+$", "")
+  end
+  if (first and before == "") or before:sub(-1) == "\n" then
+    pos = text:match("^[ \t]*()", pos)
+  end
+  return before, pos
 end
 
 local function rewrite_text(text, tokens, decisions)
-  local parts, pos, stripped = {}, 1, false
+  local parts, pos = {}, 1
   for _, tok in ipairs(tokens) do
-    if tok.s > pos then
-      parts[#parts + 1] = text:sub(pos, tok.s - 1)
-    end
+    local before = text:sub(pos, tok.s - 1)
+    pos = tok.e + 1
     local d = decisions[tok.url]
     if type(d) == "string" and d ~= "" then
+      parts[#parts + 1] = before
       if d == tok.url then
         parts[#parts + 1] = text:sub(tok.s, tok.e)
       elseif tok.kind == "markdown" then
@@ -541,19 +547,16 @@ local function rewrite_text(text, tokens, decisions)
       else
         parts[#parts + 1] = d
       end
+    elseif tok.kind == "markdown" then
+      parts[#parts + 1] = before .. tok.label
     else
-      stripped = true
-      if tok.kind == "markdown" then
-        parts[#parts + 1] = tok.label
-      end
+      parts[#parts + 1], pos = strip_link(before, text, pos, #parts == 0)
     end
-    pos = tok.e + 1
   end
   if pos <= #text then
     parts[#parts + 1] = text:sub(pos)
   end
-  local out = table.concat(parts)
-  return stripped and cleanup_stripped(out) or out
+  return table.concat(parts)
 end
 
 function M.verify_text(text, opts, callback)

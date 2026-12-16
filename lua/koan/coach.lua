@@ -1,5 +1,6 @@
 local chat = require("koan.chat")
 local config = require("koan.config")
+local guard = require("koan.guard")
 local prompts = require("koan.prompts")
 local quickfix = require("koan.quickfix")
 local requests = require("koan.request")
@@ -99,7 +100,7 @@ function M.should_scan(saves, every)
   return every <= 1 or saves % every == 0
 end
 
-function M.changed_lines(old_text, new_text)
+function M.changed_lines(old_text, new_text, pending)
   new_text = new_text or ""
   if old_text == nil then
     if new_text == "" then
@@ -135,6 +136,20 @@ function M.changed_lines(old_text, new_text)
   end
 
   table.sort(out)
+  -- Pending numbers belong to the old snapshot. Carry only unchanged rows
+  -- across the diff; replacements already appear in the fresh edits above.
+  local index, offset = 1, 0
+  for _, line in ipairs(pending or {}) do
+    local hunk = hunks[index]
+    while hunk and hunk[1] + math.max(1, hunk[2]) <= line do
+      offset = offset + hunk[4] - hunk[2]
+      index = index + 1
+      hunk = hunks[index]
+    end
+    if not hunk or hunk[2] == 0 or line < hunk[1] then
+      add(line + offset)
+    end
+  end
   return out
 end
 
@@ -387,7 +402,7 @@ function M.on_save(bufnr)
   end
 
   if not whole then
-    for _, lnum in ipairs(M.changed_lines(s.snapshot, current_text)) do
+    for _, lnum in ipairs(M.changed_lines(s.snapshot, current_text, s.pending)) do
       add_line(lnum)
     end
   end
@@ -396,20 +411,31 @@ function M.on_save(bufnr)
       add_line(item_line(item))
     end
   end
-  table.sort(scan_lines)
+
+  local function advance(count)
+    s.snapshot = current_text
+    s.pending = vim.list_slice(scan_lines, count + 1)
+    table.sort(s.pending)
+    s.batch_limit = nil
+  end
 
   if (whole and current_text == "") or (not whole and #scan_lines == 0) then
-    s.snapshot = current_text
+    advance(#scan_lines)
     return
   end
 
   local file, filetype = ctx.path, ctx.filetype
   local scope = "whole file"
   if not whole then
-    ctx.changed = scan_lines
-    local compact = ranges(scan_lines)
-    ctx.changed_only = not compact
-    scope = compact and "lines " .. compact or "only the numbered changed lines in the excerpt"
+    ctx.changed = s.batch_limit and vim.list_slice(scan_lines, 1, s.batch_limit) or scan_lines
+    local compact = ranges(ctx.changed)
+    ctx.changed_only = not compact or s.batch_limit ~= nil
+    scope = compact and "lines " .. compact .. " (only those shown)" or "only the numbered changed lines in the excerpt"
+    if config.options.guard.enabled then
+      local bytes = guard.file_budget("")
+      -- Reserve the configured reply size, or half the space on small guards.
+      ctx.file_budget = math.max(bytes - config.options.provider.max_tokens * 4, math.floor(bytes / 2))
+    end
   end
   ctx.question = "Coach review. Only review the supplied source: "
     .. scope
@@ -419,10 +445,17 @@ function M.on_save(bufnr)
     .. "docs_source (official docs or MDN first, e.g. 'MDN · Greater than (>)'), "
     .. "docs_quote (a short quote from those docs), docs_url. Return an empty list when nothing is wrong."
 
-  local messages, source = prompts.messages(ctx, prompts.json_opts("koan_coach", M.SCAN_SCHEMA))
+  local opts = prompts.json_opts("koan_coach", M.SCAN_SCHEMA)
+  local messages, source = prompts.messages(ctx, opts)
+  if not messages and ctx.file_budget then
+    -- A single long line may still fit with a shorter reply.
+    ctx.changed, ctx.changed_only = { scan_lines[1] }, true
+    ctx.file_budget = guard.file_budget('{"issues":[]}')
+    messages, source = prompts.messages(ctx, opts)
+  end
   if not messages then
     -- A single oversized line must not pin every later diff to this save.
-    s.snapshot = current_text
+    advance(1)
     vim.notify("koan: skipped save review. " .. source, vim.log.levels.WARN)
     return
   end
@@ -456,7 +489,7 @@ function M.on_save(bufnr)
     s.items = kept
 
     M.add_issues(s, file, verified_issues, current_lines)
-    s.snapshot = current_text
+    advance(whole and #scan_lines or #ctx.changed)
     local background = chat.current ~= selected or (sidebar.is_open() and selected and selected.bufnr ~= bufnr)
     M.render(bufnr, { skip_quickfix = background })
 
@@ -497,8 +530,22 @@ function M.on_save(bufnr)
 
   local thread = { bufnr = bufnr, file = file, _request = request }
   chat.checked_json(thread, messages, "koan_coach", M.SCAN_SCHEMA, function(err, result)
-    if err or not request.active() then
+    if not request.active() then
       request.finish()
+      return
+    end
+    if err then
+      request.finish()
+      if err == guard.CONTEXT_TOO_SMALL then
+        if ctx.changed and #ctx.changed > 1 then
+          advance(0)
+          s.batch_limit = math.floor(#ctx.changed / 2)
+          vim.notify("koan: guard limit exceeded. Retrying fewer lines on the next scan.", vim.log.levels.WARN)
+        else
+          advance(1)
+          vim.notify("koan: skipped save review. Guard context too small.", vim.log.levels.WARN)
+        end
+      end
       return
     end
 

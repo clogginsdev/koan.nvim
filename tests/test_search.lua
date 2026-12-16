@@ -685,6 +685,18 @@ function T.verify_text_handles_multiple_urls_and_punctuation()
   end
 end
 
+function T.removing_links_preserves_unrelated_delimiters_and_spacing()
+  local lookup, result = search.lookup
+  search.lookup = function(_, cb) cb(nil) end
+  local code = "```python\ndef greet():\n    return  []\n\n\n```\nTry `greet()`"
+  local links = " (https://bad.example/foo). See [docs](https://bad.example/foo) <https://bad.example/foo> here."
+  search.verify_text(code .. links, {}, function(out)
+    result = out
+  end)
+  search.lookup = lookup
+  h.eq(result, code .. ". See docs here.")
+end
+
 function T.deadline_keeps_verified_links_and_drops_stalled_ones_once()
   config.setup({ timeout_seconds = 30, search = { timeout_seconds = 0.1 } })
   local system = vim.system

@@ -12,6 +12,7 @@ M.CRITERIA = {
 
 local HOLD_BACK = "I started to write code that belongs in your file, so I held it back. Try <leader>pn for the next hint."
 M.HOLD_BACK = HOLD_BACK
+M.CONTEXT_TOO_SMALL = "guard context too small"
 
 function M.looks_like_code(text)
   if type(text) ~= "string" then
@@ -309,16 +310,21 @@ local function yes_no_messages(reply, file_context)
   }
 end
 
-local function model_check(reply, ctx, callback)
+function M.file_budget(reply)
   local provider = require("koan.provider")
   local limit = config.options.guard.max_context_tokens or math.min(config.max_context_tokens(), 128000)
   local envelope = config.is_subq()
       and provider.decide_body(M.state(reply, ""), M.QUESTION, M.INSTRUCTIONS, M.CRITERIA)
     or provider.chat_body(yes_no_messages(reply, ""), { max_tokens = 512 })
-  local bytes = limit * 4 - #vim.json.encode(envelope)
+  return limit * 4 - #vim.json.encode(envelope)
+end
+
+local function model_check(reply, ctx, callback)
+  local provider = require("koan.provider")
+  local bytes = M.file_budget(reply)
   local file_context, truncated_at = prompts.bounded_file(ctx, bytes, true)
   if bytes < 0 or truncated_at or not prompts.has_focus(ctx, file_context) then
-    callback("guard context too small")
+    callback(M.CONTEXT_TOO_SMALL)
     return
   end
 
@@ -392,10 +398,10 @@ function M.run(generate, file_context, callback, request)
           return
         end
         if check_err then
-          if config.is_subq() and check_err ~= "guard context too small" then
+          if config.is_subq() and check_err ~= M.CONTEXT_TOO_SMALL then
             callback(check_err)
           else
-            callback(nil, HOLD_BACK)
+            callback(nil, HOLD_BACK, check_err)
           end
           return
         end

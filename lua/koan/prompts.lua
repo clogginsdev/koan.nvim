@@ -202,8 +202,16 @@ function M.messages(ctx, opts)
     instruction = instruction
       .. string.format("\nThe question is about the selected lines %d-%d only.", sel.start_line, sel.end_line)
   end
-  if ctx.question and vim.trim(ctx.question) ~= "" then
-    instruction = instruction .. "\n\n" .. ctx.question
+  local history = ctx.history or {}
+  local last_turn = #history
+  local question = ctx.question or ""
+  if vim.trim(question) == "" and last_turn > 0 and history[last_turn].role == "user" then
+    -- A stopped request leaves its question unanswered. Budget it as the current question.
+    question = history[last_turn].content
+    last_turn = last_turn - 1
+  end
+  if vim.trim(question) ~= "" then
+    instruction = instruction .. "\n\n" .. question
   end
 
   local first = { role = "system", content = M.system() }
@@ -222,15 +230,14 @@ function M.messages(ctx, opts)
     return nil, "Context limit too small for the instructions and question."
   end
 
-  local history = ctx.history or {}
-  local start = #history + 1
+  local start = last_turn + 1
   local allowance = math.floor(bytes / 2)
   if ctx.selection or ctx.changed then
     local focused = M.file_context(vim.tbl_extend("force", ctx, { text = "" }))
     allowance = ctx.changed and 0 or math.min(allowance, bytes - encoded_size(focused))
   end
   -- A question can have several answers when the user requests more hints.
-  while start > 1 and history[start - 1].role == "assistant" do
+  while start > 1 do
     local pos, group = start, 0
     while pos > 1 and history[pos - 1].role == "assistant" do
       pos = pos - 1
@@ -240,13 +247,13 @@ function M.messages(ctx, opts)
       pos = pos - 1
       group = group + cost(history[pos])
     end
-    if group > allowance then
+    if pos == start or group > allowance then
       break
     end
     allowance, bytes, start = allowance - group, bytes - group, pos
   end
   local included
-  file.content, included = M.bounded_file(ctx, bytes, opts ~= nil)
+  file.content, included = M.bounded_file(ctx, math.min(bytes, ctx.file_budget or bytes), opts ~= nil)
   if opts and (file.content == "" or not M.has_focus(ctx, file.content)) then
     return nil, "Context limit too small. Select fewer lines or shorten the question."
   end
@@ -254,7 +261,7 @@ function M.messages(ctx, opts)
     ctx.changed = vim.list_slice(ctx.changed, 1, included)
   end
   local list = { first, file }
-  for i = start, #history do
+  for i = start, last_turn do
     list[#list + 1] = history[i]
   end
   list[#list + 1] = last

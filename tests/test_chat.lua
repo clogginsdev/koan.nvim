@@ -232,6 +232,28 @@ function T.next_raises_hint_level_and_sends()
   vim.api.nvim_buf_delete(buf, { force = true })
 end
 
+function T.next_after_stop_keeps_the_unanswered_question_and_prior_exchange()
+  local buf = make_buf(nil, { "local n = 0" })
+  local thread = chat.new_thread(buf)
+  local sent
+  with_stubs({
+    stream = function(messages) sent = messages end,
+    guard_run = passthrough_guard,
+  }, function()
+    thread.turns = { { role = "user", content = "Why?" }, { role = "assistant", content = "Which loop?" } }
+    chat.send(thread, "Why does the loop skip the first item?")
+    chat.stop(thread)
+    chat.next(thread)
+    h.eq(sent[3], thread.turns[1])
+    h.eq(sent[4], thread.turns[2])
+    h.ok(sent[#sent].content:find("Why does the loop skip the first item?", 1, true))
+    h.ok(sent[#sent].content:find("Hint level 2/3", 1, true))
+    h.eq(#sent, 5)
+    chat.stop(thread)
+  end)
+  vim.api.nvim_buf_delete(buf, { force = true })
+end
+
 function T.start_mode_uses_checked_json_and_adds_steps()
   local complete_called = false
   local captured_opts = nil
@@ -390,13 +412,18 @@ function T.example_and_hint_link_verification()
   end
 end
 
-function T.live_chat_follows_an_unnamed_buffer_to_its_first_filename()
+function T.live_chat_follows_buffer_renames()
   local buf = vim.api.nvim_create_buf(false, true)
   local thread = chat.new_thread(buf)
   local path = vim.fn.tempname()
   vim.api.nvim_buf_set_name(buf, path)
   h.ok(chat.can_send(thread))
   h.eq(thread.file, path)
+  vim.api.nvim_buf_set_name(buf, path .. ".lua")
+  vim.bo[buf].filetype = "lua"
+  h.ok(chat.can_send(thread))
+  h.eq(thread.file, path .. ".lua")
+  h.eq(thread.filetype, "lua")
   vim.api.nvim_buf_delete(buf, { force = true })
 end
 
