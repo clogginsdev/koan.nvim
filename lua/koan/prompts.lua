@@ -226,16 +226,21 @@ function M.messages(ctx, opts)
     local focused = M.file_context(vim.tbl_extend("force", ctx, { text = "" }))
     allowance = ctx.changed and 0 or math.min(allowance, bytes - encoded_size(focused))
   end
-  while start >= 3 do
-    local user, answer = history[start - 2], history[start - 1]
-    if user.role ~= "user" or answer.role ~= "assistant" then
+  -- A question can have several answers when the user requests more hints.
+  while start > 1 and history[start - 1].role == "assistant" do
+    local pos, group = start, 0
+    while pos > 1 and history[pos - 1].role == "assistant" do
+      pos = pos - 1
+      group = group + cost(history[pos])
+    end
+    if pos > 1 and history[pos - 1].role == "user" then
+      pos = pos - 1
+      group = group + cost(history[pos])
+    end
+    if group > allowance then
       break
     end
-    local pair = cost(user) + cost(answer)
-    if pair > allowance then
-      break
-    end
-    allowance, bytes, start = allowance - pair, bytes - pair, start - 2
+    allowance, bytes, start = allowance - group, bytes - group, pos
   end
   local included
   file.content, included = M.bounded_file(ctx, bytes, opts ~= nil)
