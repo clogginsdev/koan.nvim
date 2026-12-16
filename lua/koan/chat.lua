@@ -181,6 +181,10 @@ end
 
 function M.can_send(thread)
   local buf = thread.bufnr
+  if buf and not thread.read_only and thread.file == "" and vim.api.nvim_buf_is_loaded(buf) then
+    thread.file = vim.api.nvim_buf_get_name(buf)
+    thread.filetype = vim.bo[buf].filetype
+  end
   local valid = not buf or (vim.api.nvim_buf_is_loaded(buf) and vim.api.nvim_buf_get_name(buf) == thread.file)
   if valid and thread.selection_tick and thread.selection_tick ~= vim.api.nvim_buf_get_changedtick(buf) then
     local sel = thread.selection

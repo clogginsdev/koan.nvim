@@ -390,6 +390,16 @@ function T.example_and_hint_link_verification()
   end
 end
 
+function T.live_chat_follows_an_unnamed_buffer_to_its_first_filename()
+  local buf = vim.api.nvim_create_buf(false, true)
+  local thread = chat.new_thread(buf)
+  local path = vim.fn.tempname()
+  vim.api.nvim_buf_set_name(buf, path)
+  h.ok(chat.can_send(thread))
+  h.eq(thread.file, path)
+  vim.api.nvim_buf_delete(buf, { force = true })
+end
+
 function T.stop_while_checking_blocks_regeneration()
   local buf = make_buf(nil, { "local x" })
   local thread = chat.new_thread(buf)
