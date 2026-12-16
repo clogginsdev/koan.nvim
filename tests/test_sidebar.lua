@@ -350,6 +350,7 @@ function T.render_throttles_while_streaming_and_flushes_on_idle()
 
   sidebar.close()
   sidebar.stop_render_timer()
+  chat.current = nil
   vim.api.nvim_buf_delete(buf, { force = true })
 end
 
@@ -483,6 +484,7 @@ function T.switching_threads_clears_stale_input_draft()
 
   sidebar.close()
   sidebar.stop_render_timer()
+  chat.current = nil
   vim.api.nvim_buf_delete(buf, { force = true })
 end
 

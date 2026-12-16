@@ -2,6 +2,7 @@ local chat = require("koan.chat")
 local config = require("koan.config")
 local prompts = require("koan.prompts")
 local quickfix = require("koan.quickfix")
+local requests = require("koan.request")
 local search = require("koan.search")
 local sidebar = require("koan.sidebar")
 
@@ -58,13 +59,6 @@ local function item_line(item)
     end
   end
   return item.line or 1
-end
-
-local function buffer_text(bufnr)
-  if bufnr and vim.api.nvim_buf_is_valid(bufnr) then
-    return table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), "\n")
-  end
-  return ""
 end
 
 local function remove_item(bufnr, target)
@@ -346,9 +340,27 @@ function M.render(bufnr, opts)
   end
 end
 
+local function ranges(lines)
+  local out, i = {}, 1
+  while i <= #lines do
+    local first = lines[i]
+    while lines[i + 1] == lines[i] + 1 do
+      i = i + 1
+    end
+    out[#out + 1] = first == lines[i] and tostring(first) or first .. "-" .. lines[i]
+    i = i + 1
+    if #out == 32 and i <= #lines then
+      return nil
+    end
+  end
+  return table.concat(out, ", ")
+end
+
 function M.on_save(bufnr)
-  bufnr = bufnr or vim.api.nvim_get_current_buf()
-  if not vim.api.nvim_buf_is_valid(bufnr) then
+  if not bufnr or bufnr == 0 then
+    bufnr = vim.api.nvim_get_current_buf()
+  end
+  if not vim.api.nvim_buf_is_loaded(bufnr) then
     return
   end
 
@@ -359,8 +371,11 @@ function M.on_save(bufnr)
     return
   end
 
-  local current_lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
-  local current_text = table.concat(current_lines, "\n")
+  requests.cancel(s)
+  local selected = chat.current
+  local ctx = prompts.snapshot(bufnr)
+  local current_lines, current_text = ctx.lines, ctx.text
+  local whole = s.snapshot == nil
 
   local scanned_set = {}
   local scan_lines = {}
@@ -371,8 +386,10 @@ function M.on_save(bufnr)
     end
   end
 
-  for _, lnum in ipairs(M.changed_lines(s.snapshot, current_text)) do
-    add_line(lnum)
+  if not whole then
+    for _, lnum in ipairs(M.changed_lines(s.snapshot, current_text)) do
+      add_line(lnum)
+    end
   end
   for _, item in ipairs(s.items) do
     if item.status == "stale" then
@@ -381,42 +398,54 @@ function M.on_save(bufnr)
   end
   table.sort(scan_lines)
 
-  if #scan_lines == 0 then
+  if (whole and current_text == "") or (not whole and #scan_lines == 0) then
     s.snapshot = current_text
     return
   end
 
-  local file = vim.api.nvim_buf_get_name(bufnr)
-  local line_list = table.concat(vim.tbl_map(tostring, scan_lines), ", ")
-  local question = "Coach review. Only look at these lines: "
-    .. line_list
+  local file, filetype = ctx.path, ctx.filetype
+  local scope = "whole file"
+  if not whole then
+    ctx.changed = scan_lines
+    local compact = ranges(scan_lines)
+    ctx.changed_only = not compact
+    scope = compact and "lines " .. compact or "only the numbered changed lines in the excerpt"
+  end
+  ctx.question = "Coach review. Only review the supplied source: "
+    .. scope
     .. ". Flag at most 5 real problems (bugs, wrong logic, misuse of an API). "
     .. "For each: line, short (one quiet sentence like 'Something seems off here.' or 'Look again at this comparison.' or 'What will callers see here?', max 40 chars), "
     .. "explanation (a guiding question or the concept, never the fix, never code), "
     .. "docs_source (official docs or MDN first, e.g. 'MDN · Greater than (>)'), "
     .. "docs_quote (a short quote from those docs), docs_url. Return an empty list when nothing is wrong."
 
-  local filetype = vim.bo[bufnr].filetype or ""
-  local messages = prompts.messages({
-    path = file,
-    filetype = filetype,
-    text = current_text,
-    history = {},
-    mode = "ask",
-    question = question,
-  })
+  local messages, source = prompts.messages(ctx, prompts.json_opts("koan_coach", M.SCAN_SCHEMA))
+  if not messages then
+    -- A single oversized line must not pin every later diff to this save.
+    s.snapshot = current_text
+    vim.notify("koan: skipped save review. " .. source, vim.log.levels.WARN)
+    return
+  end
+  if ctx.changed then
+    for i = #ctx.changed + 1, #scan_lines do
+      scanned_set[scan_lines[i]] = nil
+    end
+  end
 
-  s._scan_id = (s._scan_id or 0) + 1
-  local scan_id = s._scan_id
+  local request = requests.begin(s, function()
+    return M.buffers[bufnr] == s and vim.api.nvim_buf_is_loaded(bufnr)
+      and vim.api.nvim_buf_get_changedtick(bufnr) == ctx.tick and vim.api.nvim_buf_get_name(bufnr) == file
+  end)
 
   local function finish_scan(verified_issues)
-    if scan_id ~= s._scan_id or not vim.api.nvim_buf_is_valid(bufnr) then
+    if not request.active() then
       return
     end
+    request.finish()
 
     local kept = {}
     for _, item in ipairs(s.items) do
-      if item.status == "stale" and scanned_set[item_line(item)] then
+      if item.status == "stale" and (whole or scanned_set[item_line(item)]) then
         if item.mark then
           pcall(vim.api.nvim_buf_del_extmark, bufnr, M.NS, item.mark)
         end
@@ -426,17 +455,14 @@ function M.on_save(bufnr)
     end
     s.items = kept
 
-    local latest_lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
-    M.add_issues(s, file, verified_issues, latest_lines)
+    M.add_issues(s, file, verified_issues, current_lines)
     s.snapshot = current_text
-    M.render(bufnr)
+    local background = chat.current ~= selected or (sidebar.is_open() and selected and selected.bufnr ~= bufnr)
+    M.render(bufnr, { skip_quickfix = background })
 
     local open_count = count_open(s)
     if open_count > 0 then
-      if sidebar.is_open() then
-        if not chat.current then
-          chat.current = chat.new_thread(bufnr, { source = "sidebar", mode = "ask" })
-        end
+      if sidebar.is_open() and not background and selected and not selected.read_only then
         local open_items = {}
         for _, item in ipairs(s.items or {}) do
           if item.status ~= "solved" then
@@ -449,7 +475,7 @@ function M.on_save(bufnr)
         table.sort(open_items, function(a, b)
           return a.line < b.line
         end)
-        chat.current.turns[#chat.current.turns + 1] = {
+        selected.turns[#selected.turns + 1] = {
           role = "assistant",
           kind = "coach",
           content = string.format(
@@ -460,7 +486,7 @@ function M.on_save(bufnr)
           items = open_items,
           time = os.time(),
         }
-        sidebar.render(chat.current)
+        sidebar.refresh(selected)
       end
       vim.notify(
         string.format("π coach review: %d open · ]q next · :copen list", open_count),
@@ -469,8 +495,10 @@ function M.on_save(bufnr)
     end
   end
 
-  chat.checked_json({ bufnr = bufnr, file = file }, messages, "koan_coach", M.SCAN_SCHEMA, function(err, result)
-    if err or scan_id ~= s._scan_id or not vim.api.nvim_buf_is_valid(bufnr) then
+  local thread = { bufnr = bufnr, file = file, _request = request }
+  chat.checked_json(thread, messages, "koan_coach", M.SCAN_SCHEMA, function(err, result)
+    if err or not request.active() then
+      request.finish()
       return
     end
 
@@ -489,12 +517,15 @@ function M.on_save(bufnr)
       local short = vim.trim(copy.short or "")
       local topic = source ~= "" and source or short
       local model_url = vim.trim(copy.docs_url or "")
-      search.lookup({
+      request.track(search.lookup({
         topic = topic,
         filetype = filetype,
         url = model_url ~= "" and model_url or nil,
         title = source ~= "" and source or nil,
       }, function(hit)
+        if not request.active() then
+          return
+        end
         if hit and hit.url then
           copy.docs_url = hit.url
           if source == "" and hit.title and hit.title ~= "" then
@@ -512,13 +543,16 @@ function M.on_save(bufnr)
           finished = true
           finish_scan(verified)
         end
-      end)
+      end))
     end
-  end)
+  end, source)
 end
 
 function M.on_change(bufnr)
   local state = M.buffers[bufnr]
+  if state and state._request and not state._request.active() then
+    requests.cancel(state)
+  end
   if not state or #(state.items or {}) == 0 or not vim.api.nvim_buf_is_valid(bufnr) then
     return
   end
@@ -565,6 +599,7 @@ function M.dismiss(item)
   if not item then
     return
   end
+  requests.cancel(item)
   local bufnr = item.bufnr or vim.api.nvim_get_current_buf()
   local file = item.file or (vim.api.nvim_buf_is_valid(bufnr) and vim.api.nvim_buf_get_name(bufnr) or "")
   local lnum = item_line(item)
@@ -612,8 +647,9 @@ function M.solve(item)
   end
 
   local lnum = item_line(item)
-  local current_line = vim.api.nvim_buf_get_lines(bufnr, lnum - 1, lnum, false)[1] or ""
-  local file = item.file or vim.api.nvim_buf_get_name(bufnr)
+  local ctx = prompts.snapshot(bufnr)
+  local current_line = ctx.lines[lnum] or ""
+  local file = ctx.path
   local question = string.format(
     "Re-check only line %d: %s. The earlier note was: %s. Is it fixed now? Answer solved (boolean), still_off (what still looks off, no code), expected (the behavior you expected, no code).",
     lnum,
@@ -621,16 +657,21 @@ function M.solve(item)
     item.explanation or ""
   )
 
-  local messages = prompts.messages({
-    path = file,
-    filetype = vim.bo[bufnr].filetype or "",
-    text = buffer_text(bufnr),
-    history = {},
-    mode = "ask",
-    question = question,
-  })
+  ctx.changed = { lnum }
+  ctx.question = question
+  local messages, source = prompts.messages(ctx, prompts.json_opts("koan_solve", M.SOLVE_SCHEMA))
 
-  chat.checked_json({ bufnr = bufnr, file = file }, messages, "koan_solve", M.SOLVE_SCHEMA, function(err, res)
+  local selected = chat.current
+  local request = requests.begin(item, function()
+    return vim.api.nvim_buf_is_loaded(bufnr) and vim.api.nvim_buf_get_changedtick(bufnr) == ctx.tick
+      and vim.api.nvim_buf_get_name(bufnr) == file
+  end)
+  local thread = { bufnr = bufnr, file = file, _request = request }
+  chat.checked_json(thread, messages, "koan_solve", M.SOLVE_SCHEMA, function(err, res)
+    if not request.active() then
+      return
+    end
+    request.finish()
     if err then
       vim.notify("π couldn't re-check right now", vim.log.levels.WARN)
       return
@@ -639,10 +680,11 @@ function M.solve(item)
       return
     end
 
+    local background = chat.current ~= selected
     if res.solved then
       item.status = "solved"
       item.fade_hl = "KoanSolved"
-      M.render(bufnr)
+      M.render(bufnr, { skip_quickfix = background })
       local remaining = count_open(M.buffers[bufnr])
       vim.notify(
         string.format("π L%d re-checked: solved ✓  %d open · ]q next", lnum, remaining),
@@ -669,7 +711,7 @@ function M.solve(item)
         end
         remove_item(bufnr, item)
         if vim.api.nvim_buf_is_valid(bufnr) then
-          M.render(bufnr)
+          M.render(bufnr, { skip_quickfix = true })
         end
       end, 1500)
     else
@@ -678,11 +720,13 @@ function M.solve(item)
       item.expected = res.expected or ""
       item.rechecked = os.time()
       item.line_text = current_line
-      require("koan.coach_float").open(item)
-      M.render(bufnr)
+      if not background then
+        require("koan.coach_float").open(item)
+      end
+      M.render(bufnr, { skip_quickfix = background })
       vim.notify(string.format("π L%d re-checked: still off", lnum), vim.log.levels.INFO)
     end
-  end)
+  end, source)
 end
 
 function M.hint(item)
@@ -715,7 +759,7 @@ function M.hint(item)
   chat.send(
     thread,
     string.format("Something seems off on line %d: %s", lnum, item.explanation or ""),
-    sidebar.render,
+    sidebar.refresh,
     { hidden = true }
   )
 end
@@ -766,6 +810,9 @@ function M.attach(bufnr)
     buffer = bufnr,
     once = true,
     callback = function()
+      if M.buffers[bufnr] then
+        requests.cancel(M.buffers[bufnr])
+      end
       M.buffers[bufnr] = nil
       attached[bufnr] = nil
     end,

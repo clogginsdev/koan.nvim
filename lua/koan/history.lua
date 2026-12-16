@@ -6,40 +6,46 @@ function M.path()
   return vim.fn.stdpath("data") .. "/koan/history.json"
 end
 
-local cache = { path = nil, records = nil }
-local pending = false
-local write_timer = nil
+local pending = {}
 
 local function read_records(path)
-  if vim.fn.filereadable(path) == 0 then
+  if not vim.uv.fs_stat(path) then
     return {}
   end
 
   local ok_read, lines = pcall(vim.fn.readfile, path)
   if not ok_read or type(lines) ~= "table" then
-    return {}
+    return nil
   end
 
   local ok_json, decoded = pcall(vim.json.decode, table.concat(lines, "\n"))
-  if not ok_json or type(decoded) ~= "table" then
-    return {}
+  if not ok_json or not vim.islist(decoded) then
+    return nil
   end
 
   return decoded
 end
 
-local function records()
-  local path = M.path()
-  if cache.path ~= path or cache.records == nil then
-    cache.path = path
-    cache.records = read_records(path)
-    pending = false
+local function merge(new, old)
+  local records, seen = {}, {}
+  for _, batch in ipairs({ new, old }) do
+    for _, record in ipairs(batch) do
+      if type(record) == "table" and record.id and not seen[record.id] then
+        seen[record.id] = true
+        records[#records + 1] = record
+        if #records == MAX_RECORDS then
+          return records
+        end
+      end
+    end
   end
-  return cache.records
+  return records
 end
 
 function M.load()
-  return vim.deepcopy(records())
+  local path = M.path()
+  local batch = pending[path]
+  return merge(batch and vim.deepcopy(batch.records) or {}, read_records(path) or {})
 end
 
 local function serialize_thread(thread)
@@ -57,6 +63,7 @@ local function serialize_thread(thread)
     selection = {
       start_line = thread.selection.start_line,
       end_line = thread.selection.end_line,
+      digest = thread.selection.lines and vim.fn.sha256(table.concat(thread.selection.lines, "\n")),
     }
   end
 
@@ -71,68 +78,106 @@ local function serialize_thread(thread)
   }
 end
 
-local function write_path(path, data)
-  vim.fn.mkdir(vim.fn.fnamemodify(path, ":h"), "p")
-  local tmp = path .. ".tmp"
-  local fd = vim.uv.fs_open(tmp, "w", 420)
-  if not fd then
+-- Publish a nonempty directory atomically. Recovery only removes the dead
+-- owner's marker; rmdir cannot remove a replacement writer's nonempty lock.
+local function acquire(lock)
+  local uv = vim.uv
+  local entries = uv.fs_scandir(lock)
+  if entries then
+    local owner = uv.fs_scandir_next(entries)
+    if owner then
+      local pid = tonumber(owner)
+      if not pid or pid <= 0 or pid > 2147483647 then
+        return
+      end
+      local _, _, code = uv.kill(pid, 0)
+      if code ~= "ESRCH" then
+        return
+      end
+      uv.fs_rmdir(lock .. "/" .. owner)
+    end
+    uv.fs_rmdir(lock)
+  end
+  local staging = uv.fs_mkdtemp(lock .. ".XXXXXX")
+  if not staging then
     return
   end
-  vim.uv.fs_write(fd, data, 0)
-  vim.uv.fs_close(fd)
-  pcall(vim.uv.fs_rename, tmp, path)
+  local marker = "/" .. uv.os_getpid()
+  local function remove(dir)
+    uv.fs_rmdir(dir .. marker)
+    uv.fs_rmdir(dir)
+  end
+  if not uv.fs_mkdir(staging .. marker, 448) or not uv.fs_rename(staging, lock) then
+    remove(staging)
+    return
+  end
+  return function() remove(lock) end
 end
 
-local function write_async()
-  local path, recs = cache.path, cache.records
-  if not path or not recs then
+-- The lock covers the read as well as the rename. Only merge our edits,
+-- never a cached copy of other editors' records.
+local function write(path, batch)
+  if batch.writing then
     return
   end
-  local data = vim.json.encode(recs)
   vim.fn.mkdir(vim.fn.fnamemodify(path, ":h"), "p")
-  local tmp = path .. ".tmp"
-  vim.uv.fs_open(tmp, "w", 420, function(open_err, fd)
-    if open_err or not fd then
-      return
-    end
-    vim.uv.fs_write(fd, data, 0, function()
-      vim.uv.fs_close(fd, function()
-        pcall(vim.uv.fs_rename, tmp, path)
-      end)
-    end)
+  local release = acquire(path .. ".lock")
+  if not release then
+    return false
+  end
+
+  local records = batch.records
+  local disk = read_records(path)
+  local ok, data = pcall(function()
+    return vim.json.encode(merge(records, assert(disk)))
   end)
+  if not ok then
+    release()
+    return
+  end
+  local fd, tmp = vim.uv.fs_mkstemp(path .. ".XXXXXX")
+  if not fd then
+    release()
+    return
+  end
+
+  batch.writing = true
+  local function finish(err, bytes)
+    local closed = vim.uv.fs_close(fd)
+    local saved = not err and bytes == #data and closed and vim.uv.fs_rename(tmp, path)
+    if not saved then
+      vim.uv.fs_unlink(tmp)
+    end
+    release()
+    batch.writing = false
+    if saved then
+      -- A newer save may have replaced an entry during the write.
+      local committed = {}
+      for _, record in ipairs(records) do
+        committed[record] = true
+      end
+      batch.records = vim.tbl_filter(function(record)
+        return not committed[record]
+      end, batch.records)
+      if #batch.records == 0 then
+        pending[path] = nil
+      end
+    end
+  end
+  if not vim.uv.fs_write(fd, data, 0, vim.schedule_wrap(finish)) then
+    finish("write failed")
+  end
 end
 
 function M.flush()
-  if write_timer then
-    pcall(write_timer.stop, write_timer)
-    pcall(write_timer.close, write_timer)
-    write_timer = nil
+  if not vim.wait(2000, function()
+    for path, batch in pairs(pending) do
+      write(path, batch)
+    end
+    return next(pending) == nil
+  end, 20) then
+    vim.notify("koan: could not save history", vim.log.levels.WARN)
   end
-  if pending and cache.path and cache.records then
-    write_path(cache.path, vim.json.encode(cache.records))
-    pending = false
-  end
-end
-
-local function schedule_write()
-  pending = true
-  if write_timer then
-    return
-  end
-  write_timer = vim.uv.new_timer()
-  write_timer:start(
-    100,
-    0,
-    vim.schedule_wrap(function()
-      if write_timer then
-        pcall(write_timer.stop, write_timer)
-        pcall(write_timer.close, write_timer)
-        write_timer = nil
-      end
-      write_async()
-    end)
-  )
 end
 
 vim.api.nvim_create_autocmd("VimLeavePre", {
@@ -141,24 +186,25 @@ vim.api.nvim_create_autocmd("VimLeavePre", {
 })
 
 function M.save(thread)
-  if not thread then
+  if not thread or thread.read_only then
     return
   end
 
-  local record = serialize_thread(thread)
-  local existing = records()
-  local updated = { record }
-  for _, old in ipairs(existing) do
-    if old.id ~= record.id then
-      updated[#updated + 1] = old
-      if #updated >= MAX_RECORDS then
-        break
+  local path = M.path()
+  local batch = pending[path] or { records = {} }
+  pending[path] = batch
+  batch.records = merge({ serialize_thread(thread) }, batch.records)
+  if not batch.scheduled then
+    batch.scheduled = true
+    local function attempt()
+      batch.scheduled = false
+      if pending[path] == batch and (batch.writing or write(path, batch) == false) then
+        batch.scheduled = true
+        vim.defer_fn(attempt, 100)
       end
     end
+    vim.defer_fn(attempt, 100)
   end
-
-  cache.records = updated
-  schedule_write()
 end
 
 local function first_user_message(record)

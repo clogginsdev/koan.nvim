@@ -380,4 +380,53 @@ function T.allows_illustrative_example_code_but_blocks_new_file_code()
   h.eq(guard.targets_file_code(inline_mention, M_CONTEXT), false, "inline mentions of file functions are not new file code")
 end
 
+function T.over_budget_guard_never_checks_a_partial_reply()
+  config.setup({ guard = { max_context_tokens = 256 } })
+  with_decide(function() error("oversized check reached provider") end, function()
+    local result
+    guard.run(function(_, cb) cb(nil, string.rep("a", 2000)) end, FILE_CONTEXT, function(_, text)
+      result = text
+    end)
+    h.eq(result, guard.HOLD_BACK)
+  end)
+end
+
+function T.guard_requires_all_reviewed_changes()
+  local lines = { "local first = 1", string.rep("z", 5000) }
+  local ctx = { text = table.concat(lines, "\n"), lines = lines, changed = { 1, 2 } }
+  config.setup({ guard = { max_context_tokens = 512 } })
+  with_decide(function() error("partial changed lines reached the guard") end, function()
+    local result
+    guard.run(function(_, cb) cb(nil, "What happens on the second line?") end, ctx, function(_, text)
+      result = text
+    end)
+    h.eq(result, guard.HOLD_BACK)
+  end)
+end
+
+function T.full_source_index_yields_and_invalidates_on_edit()
+  local buf = vim.api.nvim_create_buf(false, true)
+  local lines = {}
+  for i = 1, 5000 do lines[i] = "local total" .. i .. " = 3" end
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  local snapshot = require("koan.prompts").snapshot
+  local request = require("koan.request").begin({})
+  local reply = "```lua\nlocal total5000 = 4\n```"
+  local ctx = snapshot(buf)
+  local hit
+  local owner = {}
+  guard.check(reply, ctx, function() hit = "cancelled" end, require("koan.request").begin(owner))
+  guard.check(reply, ctx, function(_, flagged) hit = flagged end, request)
+  require("koan.request").cancel(owner)
+  h.eq(hit, nil, "large index should yield")
+  h.ok(vim.wait(3000, function() return hit ~= nil end))
+  h.eq(hit, true)
+  hit = nil
+  guard.check(reply, snapshot(buf), function(_, flagged) hit = flagged end, request)
+  h.eq(hit, true, "unchanged revision reuses the full index")
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "return 1" })
+  h.eq(guard.targets_file_code(reply, snapshot(buf)), false)
+  vim.api.nvim_buf_delete(buf, { force = true })
+end
+
 return T

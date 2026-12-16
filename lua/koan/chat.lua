@@ -3,6 +3,7 @@ local decline = require("koan.decline")
 local hints = require("koan.hints")
 local history = require("koan.history")
 local prompts = require("koan.prompts")
+local requests = require("koan.request")
 local search = require("koan.search")
 local steps = require("koan.steps")
 
@@ -10,7 +11,11 @@ local M = {}
 
 M.current = nil
 
-local next_id = 0
+local function new_id()
+  return (vim.uv.random(16):gsub(".", function(byte)
+    return string.format("%02x", byte:byte())
+  end))
+end
 
 local STEPS_SCHEMA = {
   type = "object",
@@ -61,7 +66,7 @@ local function selection_ctx(selection)
   }
 end
 
-local function build_messages(thread, mode, question)
+local function build_messages(thread, mode, question, opts)
   local hist = M.history_messages(thread)
   if question ~= "" and #hist > 0 then
     local last = hist[#hist]
@@ -70,31 +75,29 @@ local function build_messages(thread, mode, question)
     end
   end
 
-  return prompts.messages({
-    path = thread.file,
-    filetype = thread.filetype,
-    text = buffer_text(thread.bufnr),
-    selection = selection_ctx(thread.selection),
-    history = hist,
-    mode = mode,
-    level = thread.hints.level,
-    question = question,
-  })
+  local ctx = prompts.snapshot(thread.bufnr)
+  ctx.selection = selection_ctx(thread.selection)
+  ctx.history = hist
+  ctx.mode = mode
+  ctx.level = thread.hints.level
+  ctx.question = question
+  return prompts.messages(ctx, opts or { stream = true })
 end
 
 local function handle_error(thread, err, on_update)
-  thread.handle = nil
+  local request = thread._request
   thread.error = err
   if is_offline(err) then
     thread.status = "offline"
     notify(on_update, thread)
     local delay = (config.options.retry_seconds or 20) * 1000
-    vim.defer_fn(function()
+    request.defer(function()
       if thread.status == "offline" then
         M.retry(thread, on_update)
       end
     end, delay)
   else
+    request.finish()
     thread.status = "error"
     notify(on_update, thread)
   end
@@ -102,7 +105,9 @@ end
 
 function M.new_thread(bufnr, opts)
   opts = opts or {}
-  next_id = next_id + 1
+  if bufnr == 0 then
+    bufnr = vim.api.nvim_get_current_buf()
+  end
 
   local file = ""
   local filetype = ""
@@ -112,7 +117,7 @@ function M.new_thread(bufnr, opts)
   end
 
   return {
-    id = next_id,
+    id = opts.id or new_id(),
     bufnr = bufnr,
     file = file,
     filetype = filetype,
@@ -127,8 +132,6 @@ function M.new_thread(bufnr, opts)
     error = nil,
     last_question = nil,
     created = os.time(),
-    handle = nil,
-    _req_id = 0,
   }
 end
 
@@ -146,25 +149,23 @@ function M.history_messages(thread)
   return list
 end
 
-function M.checked_json(thread, messages, name, schema, callback)
+function M.checked_json(thread, messages, name, schema, callback, ctx)
+  if not messages then
+    callback(ctx)
+    return
+  end
+  local request = thread._request or requests.begin(thread)
   local provider = require("koan.provider")
   local guard = require("koan.guard")
-  local opts = {
-    response_format = {
-      type = "json_schema",
-      json_schema = {
-        name = name,
-        strict = true,
-        schema = schema,
-      },
-    },
-  }
+  local opts = prompts.json_opts(name, schema)
 
   local function generate(_, on_text)
-    provider.complete(messages, opts, on_text)
+    if request.active() then
+      request.track(provider.complete(messages, opts, on_text))
+    end
   end
 
-  guard.run(generate, M.file_context(thread), function(err, text)
+  guard.run(generate, ctx or prompts.snapshot(thread.bufnr), function(err, text)
     if err then
       callback(err)
       return
@@ -175,22 +176,46 @@ function M.checked_json(thread, messages, name, schema, callback)
       return
     end
     callback(nil, tbl)
-  end)
+  end, request)
+end
+
+function M.can_send(thread)
+  local buf = thread.bufnr
+  if buf and not thread.read_only and thread.file == "" and vim.api.nvim_buf_is_loaded(buf) then
+    thread.file = vim.api.nvim_buf_get_name(buf)
+    thread.filetype = vim.bo[buf].filetype
+  end
+  local valid = not buf or (vim.api.nvim_buf_is_loaded(buf) and vim.api.nvim_buf_get_name(buf) == thread.file)
+  if valid and thread.selection_tick and thread.selection_tick ~= vim.api.nvim_buf_get_changedtick(buf) then
+    local sel = thread.selection
+    local lines = vim.api.nvim_buf_get_lines(buf, sel.start_line - 1, sel.end_line, false)
+    valid = vim.deep_equal(lines, sel.lines)
+    if valid then
+      thread.selection_tick = vim.api.nvim_buf_get_changedtick(buf)
+    end
+  end
+  if thread.read_only or not valid then
+    vim.notify("koan: read-only history. Reopen the original file or reselect the lines.", vim.log.levels.WARN)
+    return false
+  end
+  return true
 end
 
 function M.start_steps(thread, question, on_update)
+  if not M.can_send(thread) then
+    return
+  end
   question = question or ""
   local mode = #thread.steps.items == 0 and "start" or "more_steps"
-  local messages = build_messages(thread, mode, question)
+  local messages, ctx = build_messages(thread, mode, question, prompts.json_opts("koan_steps", STEPS_SCHEMA))
 
-  thread._req_id = (thread._req_id or 0) + 1
-  local req_id = thread._req_id
+  local request = requests.begin(thread)
   thread.status = "thinking"
   thread.error = nil
   notify(on_update, thread)
 
   M.checked_json(thread, messages, "koan_steps", STEPS_SCHEMA, function(err, tbl)
-    if req_id ~= thread._req_id then
+    if not request.active() then
       return
     end
     if err then
@@ -198,6 +223,7 @@ function M.start_steps(thread, question, on_update)
       return
     end
 
+    request.finish()
     steps.add(thread.steps, tbl.steps or {})
     thread.turns[#thread.turns + 1] = {
       role = "assistant",
@@ -209,10 +235,13 @@ function M.start_steps(thread, question, on_update)
     thread.error = nil
     history.save(thread)
     notify(on_update, thread)
-  end)
+  end, ctx)
 end
 
 local function send_internal(thread, question, on_update, skip_user_turn, hidden)
+  if not M.can_send(thread) then
+    return
+  end
   question = question or ""
   if not skip_user_turn and question ~= "" then
     thread.turns[#thread.turns + 1] = {
@@ -225,6 +254,7 @@ local function send_internal(thread, question, on_update, skip_user_turn, hidden
   end
 
   if decline.is_code_request(question) then
+    requests.cancel(thread)
     thread.turns[#thread.turns + 1] = {
       role = "assistant",
       content = table.concat(decline.lines(thread.hints.level), "\n"),
@@ -245,27 +275,33 @@ local function send_internal(thread, question, on_update, skip_user_turn, hidden
 
   local req_mode = thread.mode
   local req_level = thread.hints.level
-  local messages = build_messages(thread, req_mode, question)
+  local messages, ctx = build_messages(thread, req_mode, question)
   local provider = require("koan.provider")
   local guard = require("koan.guard")
 
-  thread._req_id = (thread._req_id or 0) + 1
-  local req_id = thread._req_id
+  local request = requests.begin(thread)
+  if not messages then
+    handle_error(thread, ctx, on_update)
+    return
+  end
   thread.status = "thinking"
   thread.error = nil
   notify(on_update, thread)
 
   local function generate(_, on_text)
-    thread.handle = provider.stream(messages, {
+    if not request.active() then
+      return
+    end
+    request.track(provider.stream(messages, {
       on_reasoning = function()
-        if req_id ~= thread._req_id then
+        if not request.active() then
           return
         end
         thread.status = "thinking"
         notify(on_update, thread)
       end,
       on_content = function()
-        if req_id ~= thread._req_id then
+        if not request.active() then
           return
         end
         if thread.status ~= "streaming" then
@@ -274,22 +310,22 @@ local function send_internal(thread, question, on_update, skip_user_turn, hidden
         end
       end,
       on_done = function(text)
-        if req_id ~= thread._req_id then
+        if not request.active() then
           return
         end
         on_text(nil, text)
       end,
       on_error = function(err)
-        if req_id ~= thread._req_id then
+        if not request.active() then
           return
         end
         on_text(err)
       end,
-    })
+    }))
   end
 
-  guard.run(generate, M.file_context(thread), function(err, text)
-    if req_id ~= thread._req_id then
+  guard.run(generate, ctx, function(err, text)
+    if not request.active() then
       return
     end
     if err then
@@ -326,15 +362,15 @@ local function send_internal(thread, question, on_update, skip_user_turn, hidden
       topic = ft
     end
 
-    search.verify_text(text, {
+    request.track(search.verify_text(text, {
       topic = topic,
       filetype = ft,
       always_search = req_mode == "example",
     }, function(final_text)
-      if req_id ~= thread._req_id then
+      if not request.active() then
         return
       end
-      thread.handle = nil
+      request.finish()
       thread.error = nil
       thread.status = "idle"
       local turn = {
@@ -348,8 +384,8 @@ local function send_internal(thread, question, on_update, skip_user_turn, hidden
       thread.turns[#thread.turns + 1] = turn
       history.save(thread)
       notify(on_update, thread)
-    end)
-  end)
+    end))
+  end, request)
 end
 
 function M.send(thread, question, on_update, opts)
@@ -365,6 +401,9 @@ function M.retry(thread, on_update)
 end
 
 function M.next(thread, on_update)
+  if not M.can_send(thread) then
+    return
+  end
   if thread.mode == "start" then
     if steps.next(thread.steps) == "need_more" then
       M.start_steps(thread, "", on_update)
@@ -380,6 +419,9 @@ function M.next(thread, on_update)
 end
 
 function M.back(thread, on_update)
+  if thread.read_only then
+    return
+  end
   if thread.mode == "start" then
     steps.back(thread.steps)
   else
@@ -396,11 +438,10 @@ function M.example(thread, on_update)
 end
 
 function M.stop(thread)
-  thread._req_id = (thread._req_id or 0) + 1
-  if thread.handle and thread.handle.stop then
-    thread.handle.stop()
+  if thread.read_only then
+    return
   end
-  thread.handle = nil
+  requests.cancel(thread)
   thread.status = "stopped"
   thread.turns[#thread.turns + 1] = {
     role = "assistant",

@@ -77,6 +77,16 @@ function T.selection_focuses_selected_lines_and_last_message()
   )
 end
 
+function T.followup_keeps_the_question_and_all_its_hints()
+  local history = {
+    { role = "user", content = "Why does it jump?" },
+    { role = "assistant", content = "Which branch runs?" },
+    { role = "assistant", content = "Look at the boundary." },
+  }
+  local messages = prompts.messages({ text = "return n", history = history, question = "Which boundary?" }, {})
+  h.eq(vim.list_slice(messages, 3, 5), history)
+end
+
 function T.messages_without_selection_or_question()
   local msgs = prompts.messages({
     path = "app.lua",

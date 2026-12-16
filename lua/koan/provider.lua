@@ -238,7 +238,7 @@ local function request(method, path, body, callback)
     sys_opts.stdin = auth
   end
 
-  vim.system(args, sys_opts, function(res)
+  local job = vim.system(args, sys_opts, function(res)
     remove_file(body_path)
     vim.schedule(function()
       if res.code ~= 0 then
@@ -261,6 +261,11 @@ local function request(method, path, body, callback)
       callback(nil, decoded)
     end)
   end)
+  return { stop = function()
+    if job and (not job.is_closing or not job:is_closing()) then
+      pcall(job.kill, job, 15)
+    end
+  end }
 end
 
 function M.models(callback)
@@ -284,12 +289,12 @@ function M.models(callback)
 end
 
 function M.request_json(path, body, callback)
-  request("POST", path, body, callback)
+  return request("POST", path, body, callback)
 end
 
 function M.complete(messages, opts, callback)
   local chat_opts = vim.tbl_extend("force", opts or {}, { stream = false })
-  M.request_json("/chat/completions", M.chat_body(messages, chat_opts), function(err, decoded)
+  return M.request_json("/chat/completions", M.chat_body(messages, chat_opts), function(err, decoded)
     if err then
       callback(err)
       return
@@ -330,7 +335,7 @@ end
 
 function M.decide(state, question_name, instructions, criteria, callback)
   local body = M.decide_body(state, question_name, instructions, criteria)
-  M.request_json("/systemone", body, function(err, decoded)
+  return M.request_json("/systemone", body, function(err, decoded)
     if err then
       callback(err)
       return

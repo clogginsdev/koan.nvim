@@ -45,6 +45,7 @@ require("koan").setup({
   guard = { enabled = true, threshold = 0.5, max_regenerations = 2 },
   review = { every_nth_save = 2, max_visible = 3 },
   search = {
+    timeout_seconds = 4,
     provider = "exa",
     api_key_env = "EXA_API_KEY",
     trusted = {
@@ -90,7 +91,7 @@ require("koan").setup({
 })
 ```
 
-`max_context_tokens` defaults to `4,000,000` for models starting with `subq-savant` and `128,000` for other models. Context size is estimated as rough `chars/4` (`math.floor((#text + 3) / 4)`), and when a request exceeds the limit, Koan trims the file-context message from the end while keeping the system prompt and your question intact.
+`max_context_tokens` defaults to `4,000,000` for models starting with `subq-savant` and `128,000` for other models. Koan estimates one token per four bytes of the JSON request, prioritizing instructions, your question and selected or changed lines over background code and older turns. The guard has its own `guard.max_context_tokens` limit (by default the smaller of the generation limit and `128,000`). If the full reply and necessary source cannot fit, Koan holds the reply back.
 
 ## Providers
 
@@ -181,7 +182,11 @@ The sidebar opens focused on its input pane. Press `<CR>` to send (in normal or 
 
 `toggle`, `pick`, `ask`, `ask_sidebar`, `next`, `back`, `review`, `example`, `solved`, `dismiss`, `why`, `history`, `stop`, `retry`.
 
+History reopens the original file, not the current buffer. If the file is unavailable or a saved selection cannot be verified, the transcript is read-only. Reopen the file and pick the thread again, or start a new question with a fresh selection.
+
 ## Official docs links
+
+`search.timeout_seconds` defaults to 4 seconds total for a reply's link checks, including retries and optional Exa search. When time runs out, Koan shows the checked reply without unresolved links.
 
 Koan only shows a documentation link after it matches the filetype's `search.trusted` allowlist (domain plus optional path prefix, no scheme) and responds with a live 2xx or 3xx `HEAD`/`GET` check. Unverified, untrusted, or dead URLs are cleared from coach notes and stripped from chat replies.
 

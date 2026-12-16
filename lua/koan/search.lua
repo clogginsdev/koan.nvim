@@ -3,10 +3,6 @@ local config = require("koan.config")
 local M = {}
 
 local EXA_URL = "https://api.exa.ai/search"
-local function timeout()
-  local t = config.options.timeout_seconds
-  return tostring(type(t) == "number" and t or 8)
-end
 local MISS_TTL = 24 * 60 * 60
 local DEVNULL = vim.fn.has("win32") == 1 and "NUL" or "/dev/null"
 
@@ -200,42 +196,103 @@ function M.clear_cache()
   pcall(os.remove, M.cache_path())
 end
 
+-- All links in one answer share a deadline, including fallbacks and search.
+local function deadline(callback, fallback)
+  local search = config.options.search
+  local seconds = type(search) == "table" and tonumber(search.timeout_seconds) or nil
+  local ms = math.max(1, math.floor((seconds or 4) * 1000))
+  local expires = vim.uv.hrtime() + ms * 1000000
+  local jobs, timer = {}, nil
+  local scope = {}
+
+  function scope.stop()
+    if not jobs then
+      return
+    end
+    if not timer:is_closing() then
+      timer:close()
+    end
+    for job in pairs(jobs) do
+      pcall(job.kill, job, 15)
+    end
+    jobs = nil
+  end
+
+  function scope.finish(...)
+    if jobs then
+      scope.stop()
+      callback(...)
+    end
+  end
+
+  timer = vim.defer_fn(function()
+    if jobs then
+      scope.finish(fallback())
+    end
+  end, ms)
+
+  function scope.run(args, opts, done, cleanup)
+    local remaining = (expires - vim.uv.hrtime()) / 1e9
+    if not jobs or remaining <= 0 then
+      if cleanup then cleanup() end
+      return
+    end
+    local timeout = string.format("%.3f", math.max(0.001, remaining))
+    local curl = { "curl", "-sS", "--connect-timeout", timeout, "--max-time", timeout }
+    local job
+    job = vim.system(vim.list_extend(curl, args), opts, function(res)
+      if cleanup then cleanup() end
+      vim.schedule(function()
+        if jobs then
+          if job then jobs[job] = nil end
+          if vim.uv.hrtime() < expires then
+            done(res)
+          end
+        end
+      end)
+    end)
+    if job then jobs[job] = true end
+  end
+  return scope
+end
+
 local function check_args(method, url)
-  local args = method == "HEAD" and { "curl", "-sS", "-I" } or { "curl", "-sS", "-X", "GET" }
-  vim.list_extend(args, { "--connect-timeout", timeout(), "--max-time", timeout(), "-o", DEVNULL, "-w", "\n%{http_code}", "--", url })
+  local args = method == "HEAD" and { "-I" } or { "-X", "GET" }
+  vim.list_extend(args, { "-o", DEVNULL, "-w", "\n%{http_code}", "--", url })
   return args
 end
 
-function M.check_url(url, callback)
+function M.check_url(url, callback, scope)
+  if not scope then
+    scope = deadline(callback, function() return false, nil, "transport" end)
+    M.check_url(url, scope.finish, scope)
+    return scope
+  end
   if type(url) ~= "string" or vim.trim(url) == "" then
     callback(false, nil, "invalid")
     return
   end
   local function run_get()
-    vim.system(check_args("GET", url), { text = true }, function(res)
-      vim.schedule(function()
-        local status = res.code == 0 and parse_status(res.stdout) or nil
-        if status and status >= 200 and status < 400 then
-          callback(true, status)
-        elseif res.code ~= 0 or not status then
-          callback(false, nil, "transport")
-        else
-          callback(false, status)
-        end
-      end)
-    end)
-  end
-  vim.system(check_args("HEAD", url), { text = true }, function(res)
-    vim.schedule(function()
+    scope.run(check_args("GET", url), { text = true }, function(res)
       local status = res.code == 0 and parse_status(res.stdout) or nil
       if status and status >= 200 and status < 400 then
         callback(true, status)
-      elseif res.code ~= 0 or not status or status == 405 or status == 501 then
-        run_get()
+      elseif res.code ~= 0 or not status then
+        callback(false, nil, "transport")
       else
         callback(false, status)
       end
     end)
+  end
+  scope.run(check_args("HEAD", url), { text = true }, function(res)
+    local status = res.code == 0 and parse_status(res.stdout) or nil
+    if status and status >= 200 and status < 400 then
+      callback(true, status)
+    elseif res.code ~= 0 or not status or status == 405 or status == 501 then
+      run_get()
+    else
+      callback(false, status)
+    end
   end)
 end
 
@@ -261,7 +318,12 @@ local function parse_exa_results(decoded)
   return out
 end
 
-function M.search_exa(query, include_domains, callback)
+function M.search_exa(query, include_domains, callback, scope)
+  if not scope then
+    scope = deadline(callback, function() return "offline" end)
+    M.search_exa(query, include_domains, scope.finish, scope)
+    return scope
+  end
   local key = api_key()
   if not key then
     callback(nil, nil, {})
@@ -278,34 +340,32 @@ function M.search_exa(query, include_domains, callback)
     local body_path = vim.fn.tempname()
     vim.fn.writefile({ vim.json.encode(body) }, body_path, "b")
     local args = {
-      "curl", "-sS", "--connect-timeout", timeout(), "--max-time", timeout(),
       "-X", "POST", EXA_URL, "-H", "Content-Type: application/json",
       "-w", "\n%{http_code}", "-K", "-", "--data-binary", "@" .. body_path,
     }
-    vim.system(args, { text = true, stdin = auth }, function(res)
+    scope.run(args, { text = true, stdin = auth }, function(res)
+      if res.code ~= 0 then
+        callback("offline", nil, nil)
+        return
+      end
+      local raw, status = parse_http_response(res.stdout)
+      if not status or status < 200 or status >= 300 then
+        callback("HTTP " .. tostring(status or 0), nil, nil)
+        return
+      end
+      local ok, decoded = pcall(vim.json.decode, raw)
+      if not ok or type(decoded) ~= "table" then
+        callback("bad json", nil, nil)
+        return
+      end
+      local items = parse_exa_results(decoded)
+      if #items == 0 and search_type == "lite" then
+        run("auto")
+        return
+      end
+      callback(nil, items[1], items)
+    end, function()
       pcall(os.remove, body_path)
-      vim.schedule(function()
-        if res.code ~= 0 then
-          callback("offline", nil, nil)
-          return
-        end
-        local raw, status = parse_http_response(res.stdout)
-        if not status or status < 200 or status >= 300 then
-          callback("HTTP " .. tostring(status or 0), nil, nil)
-          return
-        end
-        local ok, decoded = pcall(vim.json.decode, raw)
-        if not ok or type(decoded) ~= "table" then
-          callback("bad json", nil, nil)
-          return
-        end
-        local items = parse_exa_results(decoded)
-        if #items == 0 and search_type == "lite" then
-          run("auto")
-          return
-        end
-        callback(nil, items[1], items)
-      end)
     end)
   end
 
@@ -316,7 +376,12 @@ local function is_transient(status, err)
   return err == "transport" or status == 429
 end
 
-function M.lookup(opts, callback)
+function M.lookup(opts, callback, scope)
+  if not scope then
+    scope = deadline(callback, function() return nil end)
+    M.lookup(opts, scope.finish, scope)
+    return scope
+  end
   opts = opts or {}
   local topic = vim.trim(opts.topic or "")
   local filetype = vim.trim(opts.filetype or "")
@@ -371,10 +436,10 @@ function M.lookup(opts, callback)
           end
           had_transient = had_transient or is_transient(status, check_err)
           next_item(idx + 1)
-        end)
+        end, scope)
       end
       next_item(1)
-    end)
+    end, scope)
   end
 
   if model_url ~= "" and #trusted > 0 and M.matches_trusted(model_url, trusted) then
@@ -387,7 +452,7 @@ function M.lookup(opts, callback)
       end
       had_transient = had_transient or is_transient(status, check_err)
       run_exa()
-    end)
+    end, scope)
     return
   end
 
@@ -494,12 +559,16 @@ end
 function M.verify_text(text, opts, callback)
   text, opts = text or "", opts or {}
   local tokens = M.extract_urls(text)
+  local decisions = {}
+  local function result()
+    return rewrite_text(text, tokens, decisions)
+  end
   if #tokens == 0 then
     if not opts.always_search then
       callback(text)
       return
     end
-    M.lookup({ topic = opts.topic, filetype = opts.filetype }, function(hit)
+    return M.lookup({ topic = opts.topic, filetype = opts.filetype }, function(hit)
       if hit and hit.url then
         local sep = vim.trim(text) == "" and "" or "\n\n"
         callback(text:gsub("%s+$", "") .. sep .. hit.url)
@@ -507,9 +576,9 @@ function M.verify_text(text, opts, callback)
         callback(text)
       end
     end)
-    return
   end
 
+  local scope = deadline(callback, result)
   local unique, seen = {}, {}
   for _, tok in ipairs(tokens) do
     if not seen[tok.url] then
@@ -518,20 +587,19 @@ function M.verify_text(text, opts, callback)
     end
   end
 
-  local decisions, trusted = {}, M.trusted_for(opts.filetype)
-  local remaining, finished = #unique, false
+  local trusted = M.trusted_for(opts.filetype)
+  local remaining = #unique
   local function one_done()
     remaining = remaining - 1
-    if remaining == 0 and not finished then
-      finished = true
-      callback(rewrite_text(text, tokens, decisions))
+    if remaining == 0 then
+      scope.finish(result())
     end
   end
 
   M.lookup({ topic = opts.topic, filetype = opts.filetype, url = unique[1] }, function(hit)
     decisions[unique[1]] = (hit and hit.url) or false
     one_done()
-  end)
+  end, scope)
 
   for i = 2, #unique do
     local u = unique[i]
@@ -539,12 +607,13 @@ function M.verify_text(text, opts, callback)
       M.check_url(u, function(live)
         decisions[u] = live and u or false
         one_done()
-      end)
+      end, scope)
     else
       decisions[u] = false
       one_done()
     end
   end
+  return scope
 end
 
 return M

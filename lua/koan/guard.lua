@@ -1,4 +1,5 @@
 local config = require("koan.config")
+local prompts = require("koan.prompts")
 
 local M = {}
 
@@ -65,38 +66,32 @@ local function ident_tokens(line)
   return out
 end
 
-local function declared_names(file_context)
-  local names = {}
+local function add_declarations(names, line)
   local function add(name)
     if type(name) == "string" and #name >= 3 and not IGNORE_IDENTIFIERS[name:lower()] then
       names[name] = true
     end
   end
-  for line in tostring(file_context or ""):gmatch("[^\n]+") do
-    if not line:match("^%s*```") then
-      for name in line:gmatch("local%s+function%s+([%a_][%w_]*)") do
-        add(name)
-      end
-      for name in line:gmatch("%f[%a_]local%s+([%a_][%w_]*)") do
-        add(name)
-      end
-      for name in line:gmatch("%f[%a_]function%s+([%a_][%w_]*)%s*%(") do
-        add(name)
-      end
-      for name in line:gmatch("function%s+[%a_][%w_]*[%.:]([%a_][%w_]*)") do
-        add(name)
-      end
-      for name in line:gmatch("%f[%a_][%a_][%w_]*[%.:]([%a_][%w_]*)%s*=") do
-        add(name)
-      end
-      for _, kw in ipairs({ "const", "let", "var", "def", "class" }) do
-        for name in line:gmatch("%f[%a_]" .. kw .. "%s+([%a_][%w_]*)") do
-          add(name)
-        end
-      end
+  for name in line:gmatch("local%s+function%s+([%a_][%w_]*)") do
+    add(name)
+  end
+  for name in line:gmatch("%f[%a_]local%s+([%a_][%w_]*)") do
+    add(name)
+  end
+  for name in line:gmatch("%f[%a_]function%s+([%a_][%w_]*)%s*%(") do
+    add(name)
+  end
+  for name in line:gmatch("function%s+[%a_][%w_]*[%.:]([%a_][%w_]*)") do
+    add(name)
+  end
+  for name in line:gmatch("%f[%a_][%a_][%w_]*[%.:]([%a_][%w_]*)%s*=") do
+    add(name)
+  end
+  for _, kw in ipairs({ "const", "let", "var", "def", "class" }) do
+    for name in line:gmatch("%f[%a_]" .. kw .. "%s+([%a_][%w_]*)") do
+      add(name)
     end
   end
-  return names
 end
 
 local function reply_code_lines(text)
@@ -131,57 +126,131 @@ local function reply_code_lines(text)
   return lines
 end
 
--- True only when the reply contains new code aimed at the user's file: it uses
--- a declaration from their file (not just a verbatim quote of an existing line)
--- or closely rewrites one of their lines. General example code passes.
-function M.targets_file_code(reply, file_context)
-  if type(reply) ~= "string" or type(file_context) ~= "string" or file_context == "" then
-    return false
-  end
-  if not M.looks_like_code(reply) then
-    return false
-  end
+local indexes = {}
+local building = {}
+local MAX_INDEXES = 4
 
-  local file_norm = {}
-  local file_lines = {}
-  for line in (file_context .. "\n"):gmatch("([^\n]*)\n") do
-    local normalized = norm_line(line)
-    if normalized ~= "" and not normalized:match("^```") then
-      file_norm[normalized] = true
-      local tokens = ident_tokens(normalized)
-      if #tokens >= 2 then
-        local token_set = {}
-        for _, tok in ipairs(tokens) do
-          token_set[tok] = true
-        end
-        file_lines[#file_lines + 1] = { tokens = token_set }
+vim.api.nvim_create_autocmd("BufWipeout", {
+  group = vim.api.nvim_create_augroup("KoanGuard", { clear = true }),
+  callback = function(args)
+    building[args.buf] = nil
+    for i = #indexes, 1, -1 do
+      if indexes[i].bufnr == args.buf then
+        table.remove(indexes, i)
       end
+    end
+  end,
+})
+
+local function index_line(index, line, row)
+  local normalized = norm_line(line)
+  if normalized == "" or normalized:match("^```") then
+    return
+  end
+  index.exact[normalized] = true
+  add_declarations(index.names, line)
+  local tokens = ident_tokens(normalized)
+  if #tokens >= 2 then
+    for _, token in ipairs(tokens) do
+      local rows = index.rows[token]
+      if not rows then
+        rows = {}
+        index.rows[token] = rows
+      end
+      rows[#rows + 1] = row
+    end
+  end
+end
+
+local function source_index(ctx, callback, request)
+  local raw = type(ctx) == "string"
+  for _, index in ipairs(indexes) do
+    if (raw and index.raw == ctx) or (not raw and ctx.tick and index.bufnr == ctx.bufnr and index.tick == ctx.tick) then
+      callback(index)
+      return
     end
   end
 
-  local declared = declared_names(file_context)
+  -- Multiple replies can arrive while a large revision is being indexed.
+  local buf = request and not raw and ctx.tick and ctx.bufnr
+  local waiter = { request = request, callback = callback }
+  local pending = buf and building[buf]
+  if pending and pending.tick == ctx.tick then
+    pending[#pending + 1] = waiter
+    return
+  end
+  local waiters = { waiter }
+  if buf then
+    waiters.tick = ctx.tick
+    building[buf] = waiters
+  end
+  local function release()
+    if buf and building[buf] == waiters then
+      building[buf] = nil
+    end
+  end
+  local lines = raw and vim.split(ctx, "\n", { plain = true }) or ctx.lines
+  local index = { exact = {}, names = {}, rows = {} }
+  local row = 1
+  local function chunk()
+    for i = #waiters, 1, -1 do
+      if waiters[i].request and not waiters[i].request.active() then
+        table.remove(waiters, i)
+      end
+    end
+    if #waiters == 0 then
+      release()
+      return
+    end
+    local deadline = vim.uv.hrtime() + 2000000
+    while row <= #lines do
+      index_line(index, lines[row], row)
+      row = row + 1
+      if request and row % 16 == 0 and vim.uv.hrtime() >= deadline then
+        vim.schedule(chunk)
+        return
+      end
+    end
+    release()
+    if raw then
+      index.raw = ctx
+    elseif ctx.tick and vim.api.nvim_buf_is_loaded(ctx.bufnr) and vim.api.nvim_buf_get_changedtick(ctx.bufnr) == ctx.tick then
+      index.bufnr, index.tick = ctx.bufnr, ctx.tick
+    end
+    if index.raw or index.bufnr then
+      for i = #indexes, 1, -1 do
+        if indexes[i].bufnr == index.bufnr then
+          table.remove(indexes, i)
+        end
+      end
+      table.insert(indexes, 1, index)
+      indexes[MAX_INDEXES + 1] = nil
+    end
+    for _, listener in ipairs(waiters) do
+      if not listener.request or listener.request.active() then
+        listener.callback(index)
+      end
+    end
+  end
+  chunk()
+end
+
+local function matches(reply, index)
   for _, raw in ipairs(reply_code_lines(reply)) do
     local normalized = norm_line(raw)
-    if normalized ~= ""
-      and not file_norm[normalized]
-      and not normalized:find("...", 1, true)
-      and not normalized:find("…", 1, true)
-    then
-      for name in pairs(declared) do
-        if normalized:find("%f[%w_]" .. name .. "%f[^%w_]") then
+    if normalized ~= "" and not index.exact[normalized]
+      and not normalized:find("...", 1, true) and not normalized:find("…", 1, true) then
+      for name in normalized:gmatch("[%w_]+") do
+        if index.names[name] then
           return true
         end
       end
-      local reply_tokens = ident_tokens(normalized)
-      if #reply_tokens >= 2 then
-        for _, file_line in ipairs(file_lines) do
-          local shared = 0
-          for _, tok in ipairs(reply_tokens) do
-            if file_line.tokens[tok] then
-              shared = shared + 1
-            end
-          end
-          if shared >= 2 and shared / #reply_tokens >= 0.6 then
+      local tokens = ident_tokens(normalized)
+      local counts = {}
+      for _, token in ipairs(tokens) do
+        for _, row in ipairs(index.rows[token] or {}) do
+          counts[row] = (counts[row] or 0) + 1
+          if counts[row] >= 2 and counts[row] / #tokens >= 0.6 then
             return true
           end
         end
@@ -189,6 +258,15 @@ function M.targets_file_code(reply, file_context)
     end
   end
   return false
+end
+
+function M.targets_file_code(reply, ctx)
+  if not ctx or ctx == "" or not M.looks_like_code(reply) then
+    return false
+  end
+  local hit
+  source_index(ctx, function(index) hit = matches(reply, index) end)
+  return hit
 end
 
 function M.state(reply, file_context)
@@ -231,30 +309,30 @@ local function yes_no_messages(reply, file_context)
   }
 end
 
-function M.check(reply, file_context, callback)
-  if not config.options.guard.enabled then
-    callback(nil, false)
-    return
-  end
-
-  if M.targets_file_code(reply, file_context) then
-    callback(nil, true)
-    return
-  end
-
+local function model_check(reply, ctx, callback)
   local provider = require("koan.provider")
+  local limit = config.options.guard.max_context_tokens or math.min(config.max_context_tokens(), 128000)
+  local envelope = config.is_subq()
+      and provider.decide_body(M.state(reply, ""), M.QUESTION, M.INSTRUCTIONS, M.CRITERIA)
+    or provider.chat_body(yes_no_messages(reply, ""), { max_tokens = 512 })
+  local bytes = limit * 4 - #vim.json.encode(envelope)
+  local file_context, truncated_at = prompts.bounded_file(ctx, bytes, true)
+  if bytes < 0 or truncated_at or not prompts.has_focus(ctx, file_context) then
+    callback("guard context too small")
+    return
+  end
+
   if config.is_subq() then
-    provider.decide(M.state(reply, file_context), M.QUESTION, M.INSTRUCTIONS, M.CRITERIA, function(err, probability)
+    return provider.decide(M.state(reply, file_context), M.QUESTION, M.INSTRUCTIONS, M.CRITERIA, function(err, probability)
       if err then
         callback(err)
         return
       end
       callback(nil, probability >= config.options.guard.threshold)
     end)
-    return
   end
 
-  provider.complete(yes_no_messages(reply, file_context), { max_tokens = 512 }, function(err, answer)
+  return provider.complete(yes_no_messages(reply, file_context), { max_tokens = 512 }, function(err, answer)
     if err then
       callback(err)
       return
@@ -268,19 +346,53 @@ function M.check(reply, file_context, callback)
   end)
 end
 
-function M.run(generate, file_context, callback)
+function M.check(reply, ctx, callback, request)
+  if not config.options.guard.enabled then
+    callback(nil, false)
+    return
+  end
+  ctx = ctx or ""
+  local function check_model()
+    local job = model_check(reply, ctx, callback)
+    if request then
+      request.track(job)
+    end
+  end
+  if not M.looks_like_code(reply) then
+    check_model()
+    return
+  end
+  source_index(ctx, function(index)
+    if matches(reply, index) then
+      callback(nil, true)
+    else
+      check_model()
+    end
+  end, request)
+end
+
+function M.run(generate, file_context, callback, request)
   local max_regenerations = config.options.guard.max_regenerations
 
   local function try_attempt(attempt)
+    if request and not request.active() then
+      return
+    end
     generate(attempt, function(gen_err, text)
+      if request and not request.active() then
+        return
+      end
       if gen_err then
         callback(gen_err)
         return
       end
 
       M.check(text, file_context, function(check_err, is_code)
+        if request and not request.active() then
+          return
+        end
         if check_err then
-          if config.is_subq() then
+          if config.is_subq() and check_err ~= "guard context too small" then
             callback(check_err)
           else
             callback(nil, HOLD_BACK)
@@ -298,7 +410,7 @@ function M.run(generate, file_context, callback)
         else
           callback(nil, HOLD_BACK)
         end
-      end)
+      end, request)
     end)
   end
 
