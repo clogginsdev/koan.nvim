@@ -3,6 +3,7 @@ local config = require("koan.config")
 local history = require("koan.history")
 local prompts = require("koan.prompts")
 local quickfix = require("koan.quickfix")
+local requests = require("koan.request")
 local sidebar = require("koan.sidebar")
 
 local M = {}
@@ -41,23 +42,9 @@ end
 
 function M.messages(bufnr)
   bufnr = bufnr or vim.api.nvim_get_current_buf()
-  local path = ""
-  local filetype = ""
-  local text = ""
-  if vim.api.nvim_buf_is_valid(bufnr) then
-    path = vim.api.nvim_buf_get_name(bufnr)
-    filetype = vim.bo[bufnr].filetype or ""
-    text = table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), "\n")
-  end
-
-  return prompts.messages({
-    path = path,
-    filetype = filetype,
-    text = text,
-    history = {},
-    mode = "ask",
-    question = REVIEW_QUESTION,
-  })
+  local ctx = prompts.snapshot(bufnr)
+  ctx.question = REVIEW_QUESTION
+  return prompts.messages(ctx, prompts.json_opts("review", M.SCHEMA))
 end
 
 function M.lines(result)
@@ -96,46 +83,58 @@ local function set_signs(bufnr, notes)
 end
 
 function M.run(bufnr)
-  bufnr = bufnr or vim.api.nvim_get_current_buf()
-  if vim.api.nvim_buf_is_valid(bufnr) then
-    vim.api.nvim_buf_clear_namespace(bufnr, M.NS, 0, -1)
+  if not bufnr or bufnr == 0 then
+    bufnr = vim.api.nvim_get_current_buf()
   end
+  if not vim.api.nvim_buf_is_loaded(bufnr) then
+    return
+  end
+  vim.api.nvim_buf_clear_namespace(bufnr, M.NS, 0, -1)
   local thread = chat.new_thread(bufnr, { source = "sidebar", mode = "ask" })
   thread.retry = function()
+    requests.cancel(thread)
     M.run(bufnr)
   end
   thread.last_question = "Review"
-  thread._req_id = (thread._req_id or 0) + 1
-  local req_id = thread._req_id
+  local request = requests.begin(thread)
+  local tick = vim.api.nvim_buf_get_changedtick(bufnr)
   thread.status = "thinking"
   thread.error = nil
 
   sidebar.open()
   sidebar.render(thread)
 
-  chat.checked_json(thread, M.messages(bufnr), "review", M.SCHEMA, function(err, result)
-    if req_id ~= thread._req_id then
+  local messages, ctx = M.messages(bufnr)
+  chat.checked_json(thread, messages, "review", M.SCHEMA, function(err, result)
+    if not request.active() then
       return
+    end
+    if not vim.api.nvim_buf_is_loaded(bufnr) or vim.api.nvim_buf_get_changedtick(bufnr) ~= tick
+      or vim.api.nvim_buf_get_name(bufnr) ~= thread.file then
+      err = "File changed. Run review again."
     end
 
     if err then
       thread.error = err
       if is_offline(err) then
         thread.status = "offline"
-        sidebar.render(thread)
+        sidebar.refresh(thread)
         local delay = (config.options.retry_seconds or 20) * 1000
-        vim.defer_fn(function()
-          if thread.status == "offline" then
+        request.defer(function()
+          if thread.status == "offline" and chat.current == thread and sidebar.is_open()
+            and vim.api.nvim_buf_is_loaded(bufnr) and vim.api.nvim_buf_get_changedtick(bufnr) == tick then
             thread.retry()
           end
         end, delay)
       else
         thread.status = "error"
-        sidebar.render(thread)
+        request.finish()
+        sidebar.refresh(thread)
       end
       return
     end
 
+    request.finish()
     local notes = result.notes or {}
     thread.turns[#thread.turns + 1] = {
       role = "assistant",
@@ -148,11 +147,13 @@ function M.run(bufnr)
     thread.status = "idle"
     thread.error = nil
 
-    set_signs(bufnr, notes)
-    quickfix.set("Koan review", quickfix.items(bufnr, notes))
+    if chat.current == thread then
+      set_signs(bufnr, notes)
+      quickfix.set("Koan review", quickfix.items(bufnr, notes))
+    end
     history.save(thread)
-    sidebar.render(thread)
-  end)
+    sidebar.refresh(thread)
+  end, ctx)
 
   return thread
 end

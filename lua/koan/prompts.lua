@@ -15,7 +15,7 @@ local function trim_end(text, max_bytes)
   end
   local ellipsis = "…"
   if max_bytes <= #ellipsis then
-    return ellipsis
+    return max_bytes == #ellipsis and ellipsis or ""
   end
   local keep = max_bytes - #ellipsis
   while keep > 0 do
@@ -28,43 +28,46 @@ local function trim_end(text, max_bytes)
   return text:sub(1, keep) .. ellipsis
 end
 
-local function total_tokens(list)
-  local total = 0
-  for _, msg in ipairs(list) do
-    total = total + config.estimate_tokens(msg.content)
+function M.snapshot(bufnr)
+  if bufnr == 0 then
+    bufnr = vim.api.nvim_get_current_buf()
   end
-  return total
+  local ctx = { bufnr = bufnr, path = "", filetype = "", lines = {}, text = "" }
+  if bufnr and vim.api.nvim_buf_is_loaded(bufnr) then
+    ctx.tick = vim.api.nvim_buf_get_changedtick(bufnr)
+    ctx.path = vim.api.nvim_buf_get_name(bufnr)
+    ctx.filetype = vim.bo[bufnr].filetype
+    ctx.lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+    ctx.text = table.concat(ctx.lines, "\n")
+  end
+  return ctx
 end
 
--- Keep the prompt within max_context_tokens: trim the file context first,
--- then drop the oldest history turns, then shorten the current question.
-local function fit_context(list, file_index, history_range, last_index)
-  local limit = config.max_context_tokens()
-  if total_tokens(list) <= limit then
-    return
-  end
+function M.json_opts(name, schema)
+  return {
+    response_format = {
+      type = "json_schema",
+      json_schema = { name = name, strict = true, schema = schema },
+    },
+  }
+end
 
-  local file_msg = list[file_index]
-  local others = total_tokens(list) - config.estimate_tokens(file_msg.content)
-  local budget = math.max(0, limit - others)
-  file_msg.content = trim_end(file_msg.content, budget * 4)
+local function encoded_size(text)
+  return #vim.json.encode(text) - 2
+end
 
-  while total_tokens(list) > limit do
-    local from, to = history_range[1], history_range[2]
-    if from > to then
-      break
-    end
-    table.remove(list, from)
-    history_range[2] = to - 1
-    last_index = last_index - 1
+-- Budget escaped bytes for wire payloads, not just the unescaped source.
+local function fit(text, bytes, size)
+  if #text <= bytes and size(text) <= bytes then
+    return text
   end
-
-  if total_tokens(list) > limit then
-    local last = list[last_index]
-    local rest = total_tokens(list) - config.estimate_tokens(last.content)
-    local budget = math.max(0, limit - rest)
-    last.content = trim_end(last.content, budget * 4)
+  local clipped = trim_end(text, math.min(#text, bytes))
+  local cost = size(clipped)
+  while #clipped > 0 and cost > bytes do
+    clipped = trim_end(clipped, math.floor(#clipped * bytes / cost))
+    cost = size(clipped)
   end
+  return clipped
 end
 
 function M.system()
@@ -115,35 +118,134 @@ function M.file_context(ctx)
   return "File: " .. (ctx.path or "") .. "\n```" .. ft .. "\n" .. (ctx.text or "") .. "\n```"
 end
 
-function M.messages(ctx)
-  local list = {
-    { role = "system", content = M.system() },
-    { role = "user", content = M.file_context(ctx) },
-  }
-
-  local history_from = #list + 1
-  if ctx.history then
-    for _, entry in ipairs(ctx.history) do
-      list[#list + 1] = { role = entry.role, content = entry.content }
+-- Put the requested lines before background when the whole file won't fit.
+local function excerpt(ctx, bytes, size)
+  local rows, used, seen = {}, 0, {}
+  local separator = size("\n")
+  local function add(n)
+    if not ctx.lines[n] or seen[n] then
+      return true
+    end
+    local row = string.format("L%d: %s", n, ctx.lines[n])
+    local cost = size(row) + (#rows > 0 and separator or 0)
+    if used + cost > bytes then
+      return false
+    end
+    rows[#rows + 1] = row
+    used = used + cost
+    seen[n] = true
+    return true
+  end
+  for _, n in ipairs(ctx.changed or {}) do
+    if not add(n) then
+      return nil
     end
   end
-  local history_to = #list
+  local first = ctx.changed and ctx.changed[1] or ctx.selection.start_line
+  local last = ctx.selection and ctx.selection.end_line or first
+  for distance = 1, #ctx.lines do
+    if not add(first - distance) or not add(last + distance) then
+      break
+    end
+  end
+  return table.concat(rows, "\n")
+end
 
+function M.bounded_file(ctx, bytes, wire)
+  local size = wire and encoded_size or string.len
+  if type(ctx) == "string" then
+    return fit(ctx, bytes, size)
+  end
+  local source = ctx.text or ""
+  if ctx.lines and (ctx.changed or ctx.selection) then
+    local overhead = size(M.file_context(vim.tbl_extend("force", ctx, { text = "" })))
+    if #source + overhead > bytes or size(source) + overhead > bytes then
+      if overhead > bytes then
+        return ""
+      end
+      source = excerpt(ctx, bytes - overhead, size)
+      if not source then
+        return ""
+      end
+    end
+  end
+  local file = M.file_context(vim.tbl_extend("force", ctx, { text = source }))
+  return fit(file, bytes, size)
+end
+
+function M.has_focus(ctx, file)
+  if type(ctx) == "string" then
+    return ctx == "" or file ~= ""
+  end
+  if file == "" then
+    return false
+  end
+  if ctx.selection then
+    return file:find(ctx.selection.text, 1, true) ~= nil
+  end
+  if ctx.changed then
+    local line = ctx.lines[ctx.changed[1]]
+    return line and file:find(line, 1, true) ~= nil
+  end
+  local body = file:match("\n```[^\n]*\n(.*)")
+  return ctx.text == "" or (body ~= nil and body ~= "" and body ~= "…")
+end
+
+function M.messages(ctx, opts)
   local instruction = M.mode_instruction(ctx.mode, ctx.level)
-  local last_content = instruction
   if ctx.selection then
     local sel = ctx.selection
-    last_content = last_content
+    instruction = instruction
       .. string.format("\nThe question is about the selected lines %d-%d only.", sel.start_line, sel.end_line)
   end
-  local question = ctx.question
-  if question and vim.trim(question) ~= "" then
-    last_content = last_content .. "\n\n" .. question
+  if ctx.question and vim.trim(ctx.question) ~= "" then
+    instruction = instruction .. "\n\n" .. ctx.question
   end
 
-  list[#list + 1] = { role = "user", content = last_content }
-  fit_context(list, 2, { history_from, history_to }, #list)
-  return list
+  local first = { role = "system", content = M.system() }
+  local file = { role = "user", content = "" }
+  local last = { role = "user", content = instruction }
+  local limit = config.max_context_tokens()
+  local function cost(entry)
+    return opts and (#vim.json.encode(entry) + 1) or config.estimate_tokens(entry.content) * 4
+  end
+  local bytes = 4 * limit - cost(first) - cost(last)
+  if opts then
+    local provider = require("koan.provider")
+    bytes = 4 * limit - #vim.json.encode(provider.chat_body({ first, file, last }, opts))
+  end
+  if bytes < 0 then
+    return nil, "Context limit too small for the instructions and question."
+  end
+
+  local history = ctx.history or {}
+  local start = #history + 1
+  local allowance = math.floor(bytes / 2)
+  if ctx.selection or ctx.changed then
+    local focused = M.file_context(vim.tbl_extend("force", ctx, { text = "" }))
+    allowance = ctx.changed and 0 or math.min(allowance, bytes - encoded_size(focused))
+  end
+  while start >= 3 do
+    local user, answer = history[start - 2], history[start - 1]
+    if user.role ~= "user" or answer.role ~= "assistant" then
+      break
+    end
+    local pair = cost(user) + cost(answer)
+    if pair > allowance then
+      break
+    end
+    allowance, bytes, start = allowance - pair, bytes - pair, start - 2
+  end
+  file.content = M.bounded_file(ctx, bytes, opts ~= nil)
+  if opts and (file.content == "" or not M.has_focus(ctx, file.content)) then
+    return nil, "Context limit too small. Select fewer lines or shorten the question."
+  end
+  local list = { first, file }
+  for i = start, #history do
+    list[#list + 1] = history[i]
+  end
+  list[#list + 1] = last
+  return list, ctx
 end
 
 return M

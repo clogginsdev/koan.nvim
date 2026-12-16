@@ -41,31 +41,53 @@ local function current_code_buf()
   return vim.api.nvim_get_current_buf()
 end
 
-local function thread_from_record(record)
-  local buf = current_code_buf()
-  local selection = nil
-  if record.selection then
-    local sel_lines = record.selection.lines
-    if not sel_lines and vim.api.nvim_buf_is_valid(buf) then
-      local count = vim.api.nvim_buf_line_count(buf)
-      local s = math.max(1, math.min(count, record.selection.start_line or 1))
-      local e = math.max(s, math.min(count, record.selection.end_line or s))
-      sel_lines = vim.api.nvim_buf_get_lines(buf, s - 1, e, false)
-    end
-    selection = {
-      start_line = record.selection.start_line,
-      end_line = record.selection.end_line,
-      lines = sel_lines or {},
-    }
+local function saved_source(record)
+  local path = record.file
+  if not path or path == "" or path ~= vim.fn.fnamemodify(path, ":p") then
+    return
   end
+  local buf = vim.fn.bufnr(path)
+  if buf == -1 or not vim.api.nvim_buf_is_loaded(buf) then
+    if vim.fn.filereadable(path) == 0 then
+      return
+    end
+    buf = vim.fn.bufadd(path)
+    if buf <= 0 or not pcall(vim.fn.bufload, buf) or not vim.api.nvim_buf_is_loaded(buf) then
+      return
+    end
+  end
+  if vim.api.nvim_buf_get_name(buf) ~= path then
+    return
+  end
+  local sel = record.selection
+  if not sel then
+    return buf
+  end
+  local first, last = sel.start_line, sel.end_line
+  if not first or not last or first < 1 or last < first or last > vim.api.nvim_buf_line_count(buf) then
+    return
+  end
+  local lines = vim.api.nvim_buf_get_lines(buf, first - 1, last, true)
+  local digest = sel.digest or (sel.lines and vim.fn.sha256(table.concat(sel.lines, "\n")))
+  if digest == vim.fn.sha256(table.concat(lines, "\n")) then
+    return buf, { start_line = first, end_line = last, lines = lines }
+  end
+end
 
+local function thread_from_record(record)
+  local buf, selection = saved_source(record)
   local thread = chat.new_thread(buf, {
+    id = record.id,
     source = record.source or "sidebar",
     mode = record.mode or "ask",
     selection = selection,
   })
-  if record.id then
-    thread.id = record.id
+  if not buf then
+    thread.read_only = true
+    thread.status = "error"
+    thread.error = "Read-only history: reopen the original file or reselect the lines."
+  elseif selection then
+    thread.selection_tick = vim.api.nvim_buf_get_changedtick(buf)
   end
   if record.file and record.file ~= "" then
     thread.file = record.file
@@ -106,10 +128,10 @@ end
 local function active_thread()
   local ask_thread = ask.current and ask.current() or nil
   if ask_thread then
-    return ask_thread, ask.redraw
+    return ask_thread, ask.refresh
   end
   if chat.current then
-    return chat.current, sidebar.render
+    return chat.current, sidebar.refresh
   end
   return nil, nil
 end
@@ -150,7 +172,7 @@ local function dispatch(sub, cmd)
       or chat.new_thread(current_code_buf(), { source = "sidebar", mode = "ask" })
     sidebar.open()
     sidebar.render(thread)
-    chat.example(thread, sidebar.render)
+    chat.example(thread, sidebar.refresh)
   elseif sub == "solved" then
     run_coach_action(coach.solve)
   elseif sub == "dismiss" then

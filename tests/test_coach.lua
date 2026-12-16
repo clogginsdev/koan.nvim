@@ -588,4 +588,63 @@ function T.on_save_verifies_docs_links_before_rendering()
   end
 end
 
+function T.edits_invalidate_pending_scans_and_link_checks()
+  local chat = require("koan.chat")
+  local search = require("koan.search")
+  local buf = vim.api.nvim_create_buf(false, true)
+  local check, lookup = chat.checked_json, search.lookup
+  local complete, verified
+  chat.checked_json = function(_, _, _, _, cb) complete = cb end
+  search.lookup = function(_, cb) verified = cb end
+  config.setup({ review = { every_nth_save = 1 } })
+  local ok, err = pcall(function()
+    local result = { issues = { { line = 1, short = "Division?" } } }
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "return a / b" })
+    coach.on_save(buf)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "return a / c" })
+    complete(nil, result)
+    h.eq(verified, nil)
+    coach.on_save(buf)
+    complete(nil, result)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "print(1)" })
+    verified(nil)
+    h.eq(coach.state(buf).items, {})
+    h.eq(coach.state(buf).snapshot, nil)
+  end)
+  chat.checked_json, search.lookup = check, lookup
+  vim.api.nvim_buf_delete(buf, { force = true })
+  reset_state(buf)
+  config.setup()
+  assert(ok, err)
+end
+
+function T.tight_review_budget_keeps_source_and_compact_ranges()
+  local provider = require("koan.provider")
+  local orig = provider.complete
+  local buf = vim.api.nvim_create_buf(false, true)
+  local lines = {}
+  for i = 1, 10000 do lines[i] = "local total" .. i .. " = 3" end
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  config.setup({ max_context_tokens = 2048, review = { every_nth_save = 1 }, guard = { enabled = false } })
+  local calls = 0
+  provider.complete = function(messages, opts, cb)
+    calls = calls + 1
+    h.ok(config.estimate_tokens(vim.json.encode(provider.chat_body(messages, opts))) <= 2048)
+    h.ok(messages[2].content:find(calls == 1 and lines[1] or "changed_tail", 1, true))
+    h.ok(messages[#messages].content:find(calls == 1 and "whole file" or "9999-10000", 1, true))
+    cb(nil, '{"issues":[]}')
+  end
+  local ok, err = pcall(function()
+    coach.on_save(buf)
+    vim.api.nvim_buf_set_lines(buf, 9998, -1, false, { "changed_tail", "return result" })
+    coach.on_save(buf)
+    h.eq(calls, 2)
+  end)
+  provider.complete = orig
+  reset_state(buf)
+  config.setup()
+  vim.api.nvim_buf_delete(buf, { force = true })
+  assert(ok, err)
+end
+
 return T

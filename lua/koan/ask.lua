@@ -196,8 +196,10 @@ function M.build_lines(thread, width, max_height, scroll)
 
     if thread then
       if thread.status == "thinking" or thread.status == "streaming" then
-        for _, parts in ipairs(loader.parts(thread.status, loader_tick)) do
-          body[#body + 1] = make_parts_row(parts)
+        for i, parts in ipairs(loader.parts(thread.status, loader_tick)) do
+          local row = make_parts_row(parts)
+          row.frame_row = i
+          body[#body + 1] = row
         end
         body[#body + 1] = { text = "", hls = {} }
       elseif thread.status == "offline" then
@@ -287,6 +289,7 @@ function M.build_lines(thread, width, max_height, scroll)
     total = body_total,
     first = body_start,
     last = body_end,
+    loader_rows = {},
   }
 
   if borderless and top[1] and scroll_info.max_scroll > 0 then
@@ -304,6 +307,9 @@ function M.build_lines(thread, width, max_height, scroll)
   local function append_row(entry)
     local row = #lines
     lines[row + 1] = entry.text
+    if entry.frame_row then
+      scroll_info.loader_rows[entry.frame_row] = row
+    end
     if entry.is_input then
       input_row = row + 1
     end
@@ -454,6 +460,14 @@ local function place_popup(code_win, s, e, height)
   return pos
 end
 
+function M.refresh(thread)
+  if thread and (not state or thread ~= state.thread) then
+    sidebar.refresh(thread)
+    return
+  end
+  M.redraw(thread)
+end
+
 function M.redraw(thread)
   if not state then
     return
@@ -470,7 +484,8 @@ function M.redraw(thread)
 
   local thr = thread or state.thread
   local turn_count = #((thr and thr.turns) or {})
-  if state.thread ~= thr or state.turn_count ~= turn_count then
+  local same_thread = state.thread == thr
+  if not same_thread or state.turn_count ~= turn_count then
     state.scroll = 0
   end
   state.thread = thr
@@ -485,7 +500,13 @@ function M.redraw(thread)
   if pos.height < #lines then
     lines, hls, input_row, scroll_info = M.build_lines(thr, width, pos.height, scroll)
   end
+  local cursor = vim.api.nvim_win_get_cursor(state.win)
+  local draft = vim.api.nvim_buf_get_lines(state.buf, state.input_row - 1, state.input_row, false)[1]
+  local col = cursor[1] == state.input_row and cursor[2] or #"› "
+  lines[input_row] = same_thread and draft or lines[input_row]
   state.input_row = input_row
+  state.loader_rows = scroll_info.loader_rows
+  state.loader_marks = {}
   state.scroll = scroll_info.scroll
   state.max_scroll = scroll_info.max_scroll
 
@@ -498,25 +519,21 @@ function M.redraw(thread)
     win_config(state.code_win, pos, width, sel, is_input_state(thr))
   )
 
-  local cur_win = vim.api.nvim_get_current_win()
-  local mode = vim.api.nvim_get_mode().mode
-  local typing_input = cur_win == state.win
-    and mode:sub(1, 1) == "i"
-    and vim.api.nvim_win_get_cursor(state.win)[1] == input_row
-  if not typing_input then
-    local col = math.min(#"› ", #(lines[input_row] or ""))
-    pcall(vim.api.nvim_win_set_cursor, state.win, { input_row, col })
-  end
+  pcall(vim.api.nvim_win_set_cursor, state.win, { input_row, math.min(col, #lines[input_row]) })
 
   local busy = thr.status == "thinking" or thr.status == "streaming"
   if busy then
     if not loader_timer then
       loader_timer = vim.uv.new_timer()
+      local timer = loader_timer
       loader_timer:start(
         100,
         100,
         vim.schedule_wrap(function()
-          if not state or not state.thread then
+          if timer ~= loader_timer then
+            return
+          end
+          if not state or not vim.api.nvim_buf_is_valid(state.buf) then
             stop_loader_timer()
             return
           end
@@ -526,7 +543,12 @@ function M.redraw(thread)
             return
           end
           loader_tick = (loader_tick % loader.CUBE_FRAMES) + 1
-          M.redraw(state.thread)
+          local frame = loader.parts(status, loader_tick)
+          for i, row in pairs(state.loader_rows) do
+            state.loader_marks[i] = vim.api.nvim_buf_set_extmark(state.buf, FLOAT_NS, row, 0, {
+              id = state.loader_marks[i], virt_text = frame[i], virt_text_pos = "overlay", strict = false,
+            })
+          end
         end)
       )
     end
@@ -561,7 +583,8 @@ local function submit_prompt()
   end
   vim.cmd("stopinsert")
   state.scroll = 0
-  chat.send(state.thread, text, M.redraw)
+  vim.api.nvim_buf_set_lines(state.buf, row - 1, row, false, { "› " })
+  chat.send(state.thread, text, M.refresh)
 end
 
 local function move_to_sidebar()
@@ -698,13 +721,13 @@ function M.open(to_sidebar)
   end, "Koan: close ask float")
   map("n", "n", function()
     if state then
-      chat.next(state.thread, M.redraw)
+      chat.next(state.thread, M.refresh)
     end
   end, "Koan: next hint")
   map("n", "r", function()
     if state then
       state.scroll = 0
-      chat.retry(state.thread, M.redraw)
+      chat.retry(state.thread, M.refresh)
     end
   end, "Koan: retry request")
   map("n", "<C-c>", function()

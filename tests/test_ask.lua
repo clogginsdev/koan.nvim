@@ -214,6 +214,17 @@ function T.ask_redraw_sets_followup_placeholder_and_title_hl()
     h.eq(fmarks[1][4].hl_group, "KoanFloatTitle")
     h.eq(fmarks[1][4].hl_eol, true)
 
+    thread.status = "thinking"
+    ask.redraw(thread)
+    local row = vim.api.nvim_win_get_cursor(fwin)[1]
+    vim.api.nvim_buf_set_lines(fbuf, row - 1, row, false, { "› draft" })
+    local tick = vim.api.nvim_buf_get_changedtick(fbuf)
+    vim.wait(220, function() return false end)
+    h.eq(vim.api.nvim_buf_get_changedtick(fbuf), tick, "loader should not rewrite the popup")
+    thread.status = "idle"
+    ask.refresh(thread)
+    h.ok(vim.tbl_contains(vim.api.nvim_buf_get_lines(fbuf, 0, -1, false), "› draft"))
+
     vim.api.nvim_win_close(fwin, true)
   end)
 

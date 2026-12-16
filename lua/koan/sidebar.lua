@@ -25,7 +25,6 @@ local RENDER_INTERVAL_MS = 50
 local render_timer = nil
 local pending_thread = nil
 local closing = false
-local rendered_thread = nil
 
 local function is_koan_win(win)
   if not win or not vim.api.nvim_win_is_valid(win) then
@@ -323,7 +322,7 @@ local function ensure_transcript_buf()
   map("q", M.close, "Koan: close sidebar")
   map("r", function()
     if chat.current then
-      chat.retry(chat.current, M.render)
+      chat.retry(chat.current, M.refresh)
     end
   end, "Koan: retry request")
   map("<C-c>", function()
@@ -353,6 +352,9 @@ local function ensure_transcript_buf()
 end
 
 local function submit_from_input()
+  if chat.current and not chat.can_send(chat.current) then
+    return
+  end
   if not input_buf or not vim.api.nvim_buf_is_valid(input_buf) then
     return
   end
@@ -547,15 +549,11 @@ function M.submit(text)
     chat.current = chat.new_thread(buf, { source = "sidebar", mode = "ask" })
   end
 
-  chat.send(chat.current, text, M.render)
+  chat.send(chat.current, text, M.refresh)
 end
 
 local function render_now(thread)
-  if thread ~= nil then
-    chat.current = thread
-  end
-
-  if not M.is_open() then
+  if thread ~= chat.current or not M.is_open() then
     return
   end
 
@@ -565,13 +563,6 @@ local function render_now(thread)
   local at_bottom = cursor_row >= old_count
 
   local current = chat.current
-  if current ~= rendered_thread then
-    rendered_thread = current
-    if input_buf and vim.api.nvim_buf_is_valid(input_buf) then
-      vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, { "" })
-      input_placeholder = nil
-    end
-  end
   local width = vim.api.nvim_win_get_width(transcript_win)
   local lines, hls = M.build_lines(current, width)
 
@@ -607,13 +598,22 @@ local function render_now(thread)
   update_input_extmarks()
 end
 
--- Streaming turns notify on every chunk. Coalesce those into at most one full
--- rebuild per RENDER_INTERVAL_MS; discrete state changes render immediately.
+-- Only explicit navigation selects a thread. Async callbacks use refresh.
 function M.render(thread)
-  if thread ~= nil then
+  if thread ~= nil and thread ~= chat.current then
     chat.current = thread
+    if input_buf and vim.api.nvim_buf_is_valid(input_buf) then
+      vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, { "" })
+      input_placeholder = nil
+    end
   end
+  M.refresh(chat.current)
+end
 
+function M.refresh(thread)
+  if thread ~= chat.current then
+    return
+  end
   local current = chat.current
   if not is_busy(current) then
     stop_render_timer()
@@ -627,10 +627,14 @@ function M.render(thread)
   end
 
   render_timer = vim.uv.new_timer()
+  local timer = render_timer
   render_timer:start(
     RENDER_INTERVAL_MS,
     0,
     vim.schedule_wrap(function()
+      if timer ~= render_timer then
+        return
+      end
       local thread = pending_thread or chat.current
       stop_render_timer()
       render_now(thread)

@@ -51,7 +51,7 @@ function T.save_and_load_roundtrip()
     h.eq(loaded[1].file, "/tmp/example.lua")
     h.eq(loaded[1].source, "float")
     h.eq(loaded[1].created, 1700000000)
-    h.eq(loaded[1].selection, { start_line = 5, end_line = 8 })
+    h.eq(loaded[1].selection, { start_line = 5, end_line = 8, digest = vim.fn.sha256("local a = 1") })
     h.eq(loaded[1].mode, "ask")
     h.eq(loaded[1].turns, {
       { role = "user", content = "Why?" },
@@ -117,6 +117,71 @@ function T.save_flushes_to_disk_and_keeps_cache_consistent()
     local decoded = vim.json.decode(table.concat(vim.fn.readfile(tmp), "\n"))
     h.eq(decoded[1].id, 7)
     h.eq(decoded[1].turns[1].content, "persist me")
+  end)
+end
+
+function T.independent_writers_merge_and_clean_flush_does_not_overwrite()
+  with_temp_path(function(tmp)
+    local function writer()
+      return vim.system({ vim.v.progpath, "--headless", "-u", "NONE", "-i", "NONE",
+        "-c", "lua " .. string.format([[
+          package.path = %q
+          local history = require("koan.history")
+          history.path = function() return %q end
+          history.save(require("koan.chat").new_thread(0))
+        ]], package.path, tmp),
+        "-c", "qa!",
+      })
+    end
+    history.save({ id = 1 })
+    h.ok(vim.wait(1000, function() return vim.fn.filereadable(tmp) == 1 end))
+    local a, b = writer(), writer()
+    h.eq(a:wait(5000).code, 0)
+    h.eq(b:wait(5000).code, 0)
+    history.flush()
+    local disk = vim.json.decode(vim.fn.readfile(tmp)[1])
+    h.eq(#disk, 3)
+    h.ok(disk[1].id ~= disk[2].id)
+    h.eq(disk[3].id, 1)
+  end)
+end
+
+function T.restore_resolves_the_original_file_or_stays_read_only()
+  with_temp_path(function()
+    local chat = require("koan.chat")
+    local sidebar = require("koan.sidebar")
+    require("koan").setup({ check_on_startup = false, keymaps = false })
+    local path = vim.fn.tempname()
+    vim.fn.writefile({ "from A" }, path)
+    local b = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_set_current_buf(b)
+    vim.api.nvim_buf_set_lines(b, 0, -1, false, { "from B" })
+    history.save({ id = 23, file = path, selection = { start_line = 1, end_line = 1, lines = { "from A" } } })
+    local select = vim.ui.select
+    vim.ui.select = function(items, _, cb) cb(items[1]) end
+    local ok, err = pcall(function()
+      vim.cmd("Koan history")
+      local thread = chat.current
+      h.eq(thread.id, 23)
+      h.eq(thread.selection.lines, { "from A" })
+      h.eq(chat.file_context(thread), "File: " .. path .. "\nfrom A")
+      vim.api.nvim_buf_set_lines(thread.bufnr, 0, -1, false, { "changed" })
+      h.ok(not chat.can_send(thread))
+      vim.cmd("Koan history")
+      h.ok(chat.current.read_only)
+      chat.send(chat.current, "why?")
+      h.eq(#chat.current.turns, 0)
+      vim.api.nvim_buf_delete(thread.bufnr, { force = true })
+      os.remove(path)
+      vim.cmd("Koan history")
+      h.ok(chat.current.read_only)
+    end)
+    vim.ui.select = select
+    sidebar.close()
+    chat.current = nil
+    vim.api.nvim_buf_delete(b, { force = true })
+    require("koan.config").setup()
+    assert(ok, err)
   end)
 end
 
