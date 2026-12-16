@@ -120,6 +120,18 @@ function T.save_flushes_to_disk_and_keeps_cache_consistent()
   end)
 end
 
+function T.abandoned_lock_does_not_block_the_next_writer()
+  with_temp_path(function(tmp)
+    local child = vim.system({ vim.v.progpath, "--version" })
+    vim.fn.mkdir(tmp .. ".lock/" .. child.pid, "p")
+    h.eq(child:wait(5000).code, 0)
+    history.save({ id = 42 })
+    history.flush()
+    h.eq(vim.json.decode(vim.fn.readfile(tmp)[1])[1].id, 42)
+    h.eq(vim.fn.isdirectory(tmp .. ".lock"), 0)
+  end)
+end
+
 function T.independent_writers_merge_and_clean_flush_does_not_overwrite()
   with_temp_path(function(tmp)
     local function writer()

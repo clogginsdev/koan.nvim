@@ -78,6 +78,42 @@ local function serialize_thread(thread)
   }
 end
 
+-- Publish a nonempty directory atomically. Recovery only removes the dead
+-- owner's marker; rmdir cannot remove a replacement writer's nonempty lock.
+local function acquire(lock)
+  local uv = vim.uv
+  local entries = uv.fs_scandir(lock)
+  if entries then
+    local owner = uv.fs_scandir_next(entries)
+    if owner then
+      local pid = tonumber(owner)
+      if not pid or pid <= 0 or pid > 2147483647 then
+        return
+      end
+      local _, _, code = uv.kill(pid, 0)
+      if code ~= "ESRCH" then
+        return
+      end
+      uv.fs_rmdir(lock .. "/" .. owner)
+    end
+    uv.fs_rmdir(lock)
+  end
+  local staging = uv.fs_mkdtemp(lock .. ".XXXXXX")
+  if not staging then
+    return
+  end
+  local marker = "/" .. uv.os_getpid()
+  local function remove(dir)
+    uv.fs_rmdir(dir .. marker)
+    uv.fs_rmdir(dir)
+  end
+  if not uv.fs_mkdir(staging .. marker, 448) or not uv.fs_rename(staging, lock) then
+    remove(staging)
+    return
+  end
+  return function() remove(lock) end
+end
+
 -- The lock covers the read as well as the rename. Only merge our edits,
 -- never a cached copy of other editors' records.
 local function write(path, batch)
@@ -85,8 +121,8 @@ local function write(path, batch)
     return
   end
   vim.fn.mkdir(vim.fn.fnamemodify(path, ":h"), "p")
-  local lock = path .. ".lock"
-  if not vim.uv.fs_mkdir(lock, 448) then
+  local release = acquire(path .. ".lock")
+  if not release then
     return false
   end
 
@@ -96,12 +132,12 @@ local function write(path, batch)
     return vim.json.encode(merge(records, assert(disk)))
   end)
   if not ok then
-    vim.uv.fs_rmdir(lock)
+    release()
     return
   end
   local fd, tmp = vim.uv.fs_mkstemp(path .. ".XXXXXX")
   if not fd then
-    vim.uv.fs_rmdir(lock)
+    release()
     return
   end
 
@@ -112,7 +148,7 @@ local function write(path, batch)
     if not saved then
       vim.uv.fs_unlink(tmp)
     end
-    vim.uv.fs_rmdir(lock)
+    release()
     batch.writing = false
     if saved then
       -- A newer save may have replaced an entry during the write.
