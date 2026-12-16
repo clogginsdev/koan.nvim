@@ -350,7 +350,7 @@ local function ranges(lines)
     out[#out + 1] = first == lines[i] and tostring(first) or first .. "-" .. lines[i]
     i = i + 1
     if #out == 32 and i <= #lines then
-      return "changed lines in the numbered excerpt"
+      return nil
     end
   end
   return table.concat(out, ", ")
@@ -404,11 +404,15 @@ function M.on_save(bufnr)
   end
 
   local file, filetype = ctx.path, ctx.filetype
+  local scope = "whole file"
   if not whole then
     ctx.changed = scan_lines
+    local compact = ranges(scan_lines)
+    ctx.changed_only = not compact
+    scope = compact and "lines " .. compact or "only the numbered changed lines in the excerpt"
   end
   ctx.question = "Coach review. Only review the supplied source: "
-    .. (whole and "whole file" or "lines " .. ranges(scan_lines))
+    .. scope
     .. ". Flag at most 5 real problems (bugs, wrong logic, misuse of an API). "
     .. "For each: line, short (one quiet sentence like 'Something seems off here.' or 'Look again at this comparison.' or 'What will callers see here?', max 40 chars), "
     .. "explanation (a guiding question or the concept, never the fix, never code), "

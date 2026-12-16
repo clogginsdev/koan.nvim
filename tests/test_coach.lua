@@ -618,6 +618,30 @@ function T.edits_invalidate_pending_scans_and_link_checks()
   assert(ok, err)
 end
 
+function T.scattered_edits_are_numbered_without_unmarked_background()
+  local chat = require("koan.chat")
+  local buf = vim.api.nvim_create_buf(false, true)
+  local before, after = {}, {}
+  for i = 1, 70 do
+    before[i] = "unchanged_" .. i
+    after[i] = i % 2 == 1 and ("edited_" .. i) or before[i]
+  end
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, after)
+  coach.state(buf).snapshot = table.concat(before, "\n")
+  config.setup({ review = { every_nth_save = 1 } })
+  local original, sent = chat.checked_json, nil
+  chat.checked_json = function(_, messages) sent = messages end
+  local ok, err = pcall(coach.on_save, buf)
+  chat.checked_json = original
+  reset_state(buf)
+  config.setup()
+  vim.api.nvim_buf_delete(buf, { force = true })
+  assert(ok, err)
+  h.ok(sent[#sent].content:find("numbered changed lines", 1, true))
+  h.ok(sent[2].content:find("L69: edited_69", 1, true))
+  h.eq(sent[2].content:find("unchanged_", 1, true), nil)
+end
+
 function T.tight_review_budget_keeps_source_and_compact_ranges()
   local provider = require("koan.provider")
   local orig = provider.complete

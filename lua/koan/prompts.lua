@@ -141,6 +141,9 @@ local function excerpt(ctx, bytes, size)
       return table.concat(rows, "\n"), i - 1
     end
   end
+  if ctx.changed_only then
+    return table.concat(rows, "\n")
+  end
   local first = ctx.changed and ctx.changed[1] or ctx.selection.start_line
   local last = ctx.selection and ctx.selection.end_line or first
   for distance = 1, #ctx.lines do
@@ -160,7 +163,7 @@ function M.bounded_file(ctx, bytes, wire)
   local included
   if ctx.lines and (ctx.changed or ctx.selection) then
     local overhead = size(M.file_context(vim.tbl_extend("force", ctx, { text = "" })))
-    if #source + overhead > bytes or size(source) + overhead > bytes then
+    if ctx.changed_only or #source + overhead > bytes or size(source) + overhead > bytes then
       if overhead > bytes then
         return ""
       end
