@@ -391,6 +391,19 @@ function T.over_budget_guard_never_checks_a_partial_reply()
   end)
 end
 
+function T.guard_requires_all_reviewed_changes()
+  local lines = { "local first = 1", string.rep("z", 5000) }
+  local ctx = { text = table.concat(lines, "\n"), lines = lines, changed = { 1, 2 } }
+  config.setup({ guard = { max_context_tokens = 512 } })
+  with_decide(function() error("partial changed lines reached the guard") end, function()
+    local result
+    guard.run(function(_, cb) cb(nil, "What happens on the second line?") end, ctx, function(_, text)
+      result = text
+    end)
+    h.eq(result, guard.HOLD_BACK)
+  end)
+end
+
 function T.full_source_index_yields_and_invalidates_on_edit()
   local buf = vim.api.nvim_create_buf(false, true)
   local lines = {}

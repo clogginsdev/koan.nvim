@@ -316,8 +316,8 @@ local function model_check(reply, ctx, callback)
       and provider.decide_body(M.state(reply, ""), M.QUESTION, M.INSTRUCTIONS, M.CRITERIA)
     or provider.chat_body(yes_no_messages(reply, ""), { max_tokens = 512 })
   local bytes = limit * 4 - #vim.json.encode(envelope)
-  local file_context = prompts.bounded_file(ctx, bytes, true)
-  if bytes < 0 or not prompts.has_focus(ctx, file_context) then
+  local file_context, truncated_at = prompts.bounded_file(ctx, bytes, true)
+  if bytes < 0 or truncated_at or not prompts.has_focus(ctx, file_context) then
     callback("guard context too small")
     return
   end
