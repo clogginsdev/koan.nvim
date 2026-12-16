@@ -416,6 +416,17 @@ function M.on_save(bufnr)
     .. "docs_quote (a short quote from those docs), docs_url. Return an empty list when nothing is wrong."
 
   local messages, source = prompts.messages(ctx, prompts.json_opts("koan_coach", M.SCAN_SCHEMA))
+  if not messages then
+    -- A single oversized line must not pin every later diff to this save.
+    s.snapshot = current_text
+    vim.notify("koan: skipped save review. " .. source, vim.log.levels.WARN)
+    return
+  end
+  if ctx.changed then
+    for i = #ctx.changed + 1, #scan_lines do
+      scanned_set[scan_lines[i]] = nil
+    end
+  end
 
   local request = requests.begin(s, function()
     return M.buffers[bufnr] == s and vim.api.nvim_buf_is_loaded(bufnr)

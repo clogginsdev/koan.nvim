@@ -136,9 +136,9 @@ local function excerpt(ctx, bytes, size)
     seen[n] = true
     return true
   end
-  for _, n in ipairs(ctx.changed or {}) do
+  for i, n in ipairs(ctx.changed or {}) do
     if not add(n) then
-      return nil
+      return table.concat(rows, "\n"), i - 1
     end
   end
   local first = ctx.changed and ctx.changed[1] or ctx.selection.start_line
@@ -157,20 +157,21 @@ function M.bounded_file(ctx, bytes, wire)
     return fit(ctx, bytes, size)
   end
   local source = ctx.text or ""
+  local included
   if ctx.lines and (ctx.changed or ctx.selection) then
     local overhead = size(M.file_context(vim.tbl_extend("force", ctx, { text = "" })))
     if #source + overhead > bytes or size(source) + overhead > bytes then
       if overhead > bytes then
         return ""
       end
-      source = excerpt(ctx, bytes - overhead, size)
-      if not source then
+      source, included = excerpt(ctx, bytes - overhead, size)
+      if included == 0 then
         return ""
       end
     end
   end
   local file = M.file_context(vim.tbl_extend("force", ctx, { text = source }))
-  return fit(file, bytes, size)
+  return fit(file, bytes, size), included
 end
 
 function M.has_focus(ctx, file)
@@ -236,9 +237,13 @@ function M.messages(ctx, opts)
     end
     allowance, bytes, start = allowance - pair, bytes - pair, start - 2
   end
-  file.content = M.bounded_file(ctx, bytes, opts ~= nil)
+  local included
+  file.content, included = M.bounded_file(ctx, bytes, opts ~= nil)
   if opts and (file.content == "" or not M.has_focus(ctx, file.content)) then
     return nil, "Context limit too small. Select fewer lines or shorten the question."
+  end
+  if included then
+    ctx.changed = vim.list_slice(ctx.changed, 1, included)
   end
   local list = { first, file }
   for i = start, #history do
