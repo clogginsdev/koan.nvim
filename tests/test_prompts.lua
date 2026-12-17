@@ -10,6 +10,9 @@ function T.system_contains_rules_and_decline_text()
   h.ok(sys:find("coach", 1, true), "must state coach role")
   h.ok(sys:find(decline.TEXT, 1, true), "must include exact decline.TEXT")
   h.ok(sys:find("MDN", 1, true), "must mention MDN")
+  h.ok(sys:find("example code", 1, true), "must allow illustrative example code")
+  h.ok(sys:find("different names", 1, true), "must tell the model to vary example names or data")
+  h.ok(sys:find("belongs in the user's file", 1, true), "must still forbid code for the user's file")
 end
 
 function T.messages_order_with_history_and_selection()
@@ -74,6 +77,16 @@ function T.selection_focuses_selected_lines_and_last_message()
   )
 end
 
+function T.followup_keeps_the_question_and_all_its_hints()
+  local history = {
+    { role = "user", content = "Why does it jump?" },
+    { role = "assistant", content = "Which branch runs?" },
+    { role = "assistant", content = "Look at the boundary." },
+  }
+  local messages = prompts.messages({ text = "return n", history = history, question = "Which boundary?" }, {})
+  h.eq(vim.list_slice(messages, 3, 5), history)
+end
+
 function T.messages_without_selection_or_question()
   local msgs = prompts.messages({
     path = "app.lua",
@@ -98,6 +111,8 @@ function T.mode_instructions_cover_all_modes()
   h.ok(prompts.mode_instruction("start"):find("first 3 steps", 1, true))
   h.ok(prompts.mode_instruction("more_steps"):find("next 3 steps", 1, true))
   h.ok(prompts.mode_instruction("example"):find("official docs", 1, true))
+  h.ok(prompts.mode_instruction("example"):find("example code", 1, true))
+  h.ok(prompts.mode_instruction("example"):find("different names", 1, true))
   h.ok(prompts.mode_instruction("ask") ~= "")
 end
 
@@ -125,6 +140,37 @@ function T.trims_file_context_from_end_when_over_max_context_tokens()
     total = total + config.estimate_tokens(m.content)
   end
   h.ok(total <= 200, "trimmed messages must stay within max_context_tokens")
+
+  config.setup()
+end
+
+function T.drops_oldest_history_when_file_context_alone_is_over_limit()
+  config.setup({ max_context_tokens = 200 })
+  local long_turn = string.rep("history detail ", 40)
+  local msgs = prompts.messages({
+    path = "big.lua",
+    filetype = "lua",
+    text = string.rep("local line = 1234567890\n", 40),
+    history = {
+      { role = "user", content = "OLDEST " .. long_turn },
+      { role = "assistant", content = "MIDDLE " .. long_turn },
+      { role = "user", content = "NEWEST " .. long_turn },
+    },
+    mode = "ask",
+    question = "Why does this fail?",
+  })
+
+  local joined = table.concat(vim.tbl_map(function(m) return m.content end, msgs), "\n")
+  h.eq(joined:find("OLDEST", 1, true), nil, "oldest history turn should be dropped first")
+  h.ok(joined:find("NEWEST", 1, true) ~= nil or joined:find("Why does this fail?", 1, true) ~= nil)
+  h.eq(msgs[1].role, "system")
+  h.eq(msgs[#msgs].role, "user")
+
+  local total = 0
+  for _, m in ipairs(msgs) do
+    total = total + config.estimate_tokens(m.content)
+  end
+  h.ok(total <= 200, "messages must stay within max_context_tokens")
 
   config.setup()
 end

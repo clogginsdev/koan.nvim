@@ -264,8 +264,10 @@ function T.build_lines_steps_thinking_and_offline()
   local thread = chat.new_thread(buf)
   thread.status = "thinking"
   local lines, hls = sidebar.build_lines(thread, 56)
-  h.eq(lines[#lines - 1], "tutor")
-  h.eq(lines[#lines], "▍")
+  local busy_text = table.concat(lines, "\n")
+  h.ok(busy_text:find("tutor", 1, true) ~= nil, "busy state must render the tutor heading")
+  h.ok(busy_text:find("thinking...", 1, true) ~= nil, "busy state must include loader text")
+  h.ok(busy_text:find("⣿", 1, true) ~= nil, "busy state must render the braille cube")
   h.ok(has_hl(hls, "KoanTutor"))
 
   thread.status = "offline"
@@ -313,6 +315,176 @@ function T.sidebar_chrome_winbar_and_code_win_restore()
   h.eq(vim.wo[code_win].winhighlight, "Normal:Normal")
 
   coach.buffers[buf] = nil
+  vim.api.nvim_buf_delete(buf, { force = true })
+end
+
+function T.render_throttles_while_streaming_and_flushes_on_idle()
+  local function koan_text()
+    local parts = {}
+    for _, b in ipairs(vim.api.nvim_list_bufs()) do
+      if vim.api.nvim_buf_is_loaded(b) and vim.bo[b].filetype == "koan" then
+        parts[#parts + 1] = table.concat(vim.api.nvim_buf_get_lines(b, 0, -1, false), "\n")
+      end
+    end
+    return table.concat(parts, "\n")
+  end
+
+  local buf = vim.api.nvim_create_buf(false, true)
+  local thread = chat.new_thread(buf, { mode = "ask" })
+  thread.turns = { { role = "assistant", content = "partial", time = 0 } }
+
+  sidebar.open()
+  thread.status = "streaming"
+  sidebar.render(thread)
+  h.eq(koan_text():find("partial", 1, true), nil, "streaming render should be deferred")
+
+  local flushed = vim.wait(300, function()
+    return koan_text():find("partial", 1, true) ~= nil
+  end)
+  h.ok(flushed, "deferred render should flush")
+
+  thread.status = "idle"
+  thread.turns[1].content = "complete"
+  sidebar.render(thread)
+  h.ok(koan_text():find("complete", 1, true) ~= nil, "idle render should be immediate")
+
+  sidebar.close()
+  sidebar.stop_render_timer()
+  chat.current = nil
+  vim.api.nvim_buf_delete(buf, { force = true })
+end
+
+function T.toggle_focuses_input_and_enter_sends()
+  local orig_send = chat.send
+  local captured = {}
+  chat.send = function(_, text)
+    captured[#captured + 1] = text
+  end
+
+  local ok, err = pcall(function()
+    local buf = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_set_current_buf(buf)
+    local code_win = vim.api.nvim_get_current_win()
+
+    sidebar.toggle()
+    h.ok(sidebar.is_open())
+    local cur = vim.api.nvim_get_current_win()
+    h.eq(cur ~= code_win, true)
+    local ibuf = vim.api.nvim_get_current_buf()
+    h.eq(vim.bo[ibuf].filetype, "koan")
+    h.eq(vim.bo[ibuf].modifiable, true, "input pane should be editable and focused")
+
+    local imap = nil
+    for _, m in ipairs(vim.api.nvim_buf_get_keymap(ibuf, "i")) do
+      if m.lhs == "<CR>" and m.callback then
+        imap = m
+      end
+    end
+    h.ok(imap ~= nil, "insert-mode <CR> should be mapped in the input pane")
+    vim.api.nvim_buf_set_lines(ibuf, 0, -1, false, { "hello" })
+    imap.callback()
+    h.eq(captured[1], "hello")
+    h.eq(vim.api.nvim_buf_get_lines(ibuf, 0, -1, false)[1], "")
+
+    -- The transcript's i map moves focus to the input pane.
+    local tbuf = nil
+    for _, b in ipairs(vim.api.nvim_list_bufs()) do
+      if vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype == "koan" and not vim.bo[b].modifiable then
+        tbuf = b
+      end
+    end
+    h.ok(tbuf ~= nil)
+    local imap_transcript = nil
+    for _, m in ipairs(vim.api.nvim_buf_get_keymap(tbuf, "n")) do
+      if m.lhs == "i" and m.callback then
+        imap_transcript = m
+      end
+    end
+    h.ok(imap_transcript ~= nil)
+    vim.api.nvim_set_current_win(code_win)
+    imap_transcript.callback()
+    h.eq(vim.api.nvim_get_current_win() ~= code_win, true)
+    h.eq(vim.api.nvim_get_current_buf(), ibuf)
+
+    -- Toggle from code should refocus the input, not close the sidebar.
+    vim.api.nvim_set_current_win(code_win)
+    sidebar.toggle()
+    h.eq(sidebar.is_open(), true)
+    h.eq(vim.api.nvim_get_current_win() ~= code_win, true)
+    h.eq(vim.api.nvim_get_current_buf(), ibuf)
+
+    sidebar.toggle()
+    h.eq(sidebar.is_open(), false)
+    h.eq(vim.api.nvim_get_current_win(), code_win)
+    vim.api.nvim_buf_delete(buf, { force = true })
+  end)
+
+  chat.send = orig_send
+  sidebar.close()
+  if not ok then
+    error(err)
+  end
+end
+
+function T.closing_one_pane_cleans_up_the_whole_sidebar()
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_set_current_buf(buf)
+  local code_win = vim.api.nvim_get_current_win()
+
+  for _, close_index in ipairs({ 1, 2 }) do
+    sidebar.open()
+    local wins = {}
+    for _, w in ipairs(vim.api.nvim_list_wins()) do
+      if vim.bo[vim.api.nvim_win_get_buf(w)].filetype == "koan" then
+        wins[#wins + 1] = w
+      end
+    end
+    h.eq(#wins, 2)
+    vim.api.nvim_win_close(wins[close_index], true)
+    local function remaining_koan_wins()
+      local left = 0
+      for _, w in ipairs(vim.api.nvim_list_wins()) do
+        if vim.bo[vim.api.nvim_win_get_buf(w)].filetype == "koan" then
+          left = left + 1
+        end
+      end
+      return left
+    end
+    h.ok(vim.wait(300, function()
+      return not sidebar.is_open() and remaining_koan_wins() == 0
+    end), "closing one sidebar pane should close the whole sidebar")
+    h.eq(remaining_koan_wins(), 0, "no orphaned koan window should remain")
+    h.eq(vim.api.nvim_get_current_win(), code_win)
+  end
+
+  vim.api.nvim_buf_delete(buf, { force = true })
+end
+
+function T.switching_threads_clears_stale_input_draft()
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_set_current_buf(buf)
+  local first = chat.new_thread(buf, { mode = "ask" })
+  first.turns = { { role = "assistant", content = "first thread", time = 0 } }
+  local second = chat.new_thread(buf, { mode = "ask" })
+  second.turns = { { role = "assistant", content = "second thread", time = 0 } }
+
+  sidebar.open()
+  sidebar.render(first)
+  local ibuf = nil
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype == "koan" and vim.bo[b].modifiable then
+      ibuf = b
+    end
+  end
+  h.ok(ibuf ~= nil)
+  vim.api.nvim_buf_set_lines(ibuf, 0, -1, false, { "stale draft" })
+
+  sidebar.render(second)
+  h.eq(vim.api.nvim_buf_get_lines(ibuf, 0, -1, false)[1], "", "new thread should start with empty input")
+
+  sidebar.close()
+  sidebar.stop_render_timer()
+  chat.current = nil
   vim.api.nvim_buf_delete(buf, { force = true })
 end
 

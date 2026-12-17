@@ -1,0 +1,101 @@
+*koan.txt*        Coding coach for Neovim                              *koan*
+
+Open the sidebar with |:Koan|, or select lines and press <leader>pa to ask
+about them. Koan gives hints and review notes without changing your code.
+
+    Setup and data          |koan-setup|
+    Commands and mappings   |koan-commands|
+    Window shortcuts        |koan-keys|
+    Save reviews            |koan-reviews|
+    Saved conversations     |koan-history|
+
+==============================================================================
+SETUP AND DATA                                                   *koan-setup*
+
+Koan requires Neovim 0.10+ and curl. Set SUBQ_API_KEY before starting Neovim
+for the default provider, then load the plugin and call: >lua
+
+    require("koan").setup()
+<
+Run :checkhealth koan to check the provider, docs search and keymap conflicts.
+For other providers and the full defaults, see the repository README.
+
+Koan sends your question and file context to the configured provider. The
+context can include the rest of the buffer even when you select only a few
+lines. Save reviews run automatically, including when the sidebar is closed.
+Koan checks documentation URLs over the network. With EXA_API_KEY set, it
+can also send a topic to Exa to find trusted documentation.
+
+==============================================================================
+COMMANDS AND MAPPINGS                                         *koan-commands*
+
+                                                                  *:Koan*
+:Koan [toggle]          <leader>pp   Open or focus the sidebar. Close it if
+                                     already focused.
+:Koan pick              <leader>ph   Choose a coaching mode or file review.
+:{range}Koan ask        <leader>pa   Ask about selected lines in a popup.
+:{range}Koan ask_sidebar
+                        <leader>pA   Ask about selected lines in the sidebar.
+:Koan next              <leader>pn   Advance the hint level or step.
+:Koan back              <leader>pb   Go back one hint level or step.
+:Koan example           <leader>pe   Request an example in the sidebar.
+:Koan review            <leader>pr   Show file notes in the sidebar and
+                                     quickfix list.
+:Koan why               <leader>pw   Explain a save note on the current line.
+:Koan solved            <leader>ps   Re-check the line; remove solved notes.
+:Koan dismiss           <leader>pd   Dismiss this note for the session.
+:Koan history                        Pick a saved thread. See |koan-history|.
+:Koan stop                           Cancel the request and pending retry.
+:Koan retry                          Retry the last request.
+
+The ask mappings use Visual mode. For example, :12,18Koan ask opens a popup
+for lines 12 through 18. Other mappings use Normal mode. Change keymaps.prefix
+in setup() or set keymaps = false to disable global mappings.
+
+With an Ask popup open, next, back, stop and retry act on the popup first.
+If you stop before an answer, next keeps your question. The three hint levels
+are a guiding question, the concept, and where to look.
+
+==============================================================================
+WINDOW SHORTCUTS                                                  *koan-keys*
+
+The sidebar opens in Insert mode. In the input pane or Ask popup, press <CR>
+to send. In the sidebar input use CTRL-J for a newline. Press <Esc> to return
+to Normal mode for these local shortcuts:
+
+    Either sidebar pane    q close, CTRL-C stop. In an empty conversation:
+                           1 Getting started, 2 I'm stuck, 3 Review.
+    Transcript             i or a focus input, r retry, <CR> jump to a line.
+    Ask popup              n next hint, r retry, CTRL-C stop, CTRL-O move
+                           the thread to the sidebar, q or <Esc> close.
+                           Scroll with j/k, CTRL-U/CTRL-D or the mouse wheel.
+    Save note explanation  n request a hint, s re-check, d dismiss,
+                           q or <Esc> close.
+
+==============================================================================
+SAVE REVIEWS                                                   *koan-reviews*
+
+By default, Koan checks every second save of each normal file buffer. Set
+review.every_nth_save = 1 to check every save. The first scan asks about the
+file; later scans prioritize edits and revisit stale notes. Changes that do
+not fit in one batch carry over to later scans. An edit during a scan makes
+the result obsolete.
+
+Up to review.max_visible notes (default 3) appear inline. A hollow diamond
+marks a changed line. Use :copen for the quickfix list, :cnext and :cprevious
+to navigate, and :Koan why to inspect the note at the cursor.
+
+==============================================================================
+SAVED CONVERSATIONS                                            *koan-history*
+
+:Koan history opens a thread against its original file. If the file cannot be
+loaded or its saved selection no longer matches, you can read the transcript
+but cannot send a follow-up. Reopen the original file and pick the thread
+again, or select the current lines and ask a new question.
+
+Up to 100 threads, including file paths and messages, are stored locally.
+Print the history path with: >vim
+
+    :echo stdpath('data') .. '/koan/history.json'
+<
+vim:tw=78:ts=8:noet:ft=help:norl:

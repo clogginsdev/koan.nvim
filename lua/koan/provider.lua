@@ -3,6 +3,8 @@ local sse = require("koan.sse")
 
 local M = {}
 
+local RAW_TAIL_BYTES = 8192
+
 local MODEL_QUIRKS = {
   { prefix = "subq-savant", no_temperature = true, reasoning_effort = true },
   { prefix = "gpt-5.6-luna", max_completion_tokens = true },
@@ -27,7 +29,10 @@ local function parse_http_response(stdout)
   stdout = stdout or ""
   local body, code_str = stdout:match("^(.*)\n(%d%d%d)$")
   if not code_str then
-    return stdout, tonumber(vim.trim(stdout))
+    -- Without the -w marker there is no status: never read the body as one.
+    local code = vim.trim(stdout):match("(%d%d%d)$")
+    local num = code and tonumber(code) or nil
+    return stdout, (num and num >= 100) and num or nil
   end
   return body, tonumber(code_str)
 end
@@ -176,7 +181,10 @@ function M.auth_config(key)
   if not token or token == "" then
     return nil
   end
-  return 'header = "Authorization: Bearer ' .. token .. '"\n'
+  -- curl config values are quoted: escape so a key with quotes or newlines
+  -- cannot break out of the header value.
+  local safe = token:gsub("\\", "\\\\"):gsub('"', '\\"'):gsub("[\r\n]", "")
+  return 'header = "Authorization: Bearer ' .. safe .. '"\n'
 end
 
 function M.curl_args(method, path, body_path, stream, has_auth, header_path)
@@ -230,7 +238,7 @@ local function request(method, path, body, callback)
     sys_opts.stdin = auth
   end
 
-  vim.system(args, sys_opts, function(res)
+  local job = vim.system(args, sys_opts, function(res)
     remove_file(body_path)
     vim.schedule(function()
       if res.code ~= 0 then
@@ -253,6 +261,11 @@ local function request(method, path, body, callback)
       callback(nil, decoded)
     end)
   end)
+  return { stop = function()
+    if job and (not job.is_closing or not job:is_closing()) then
+      pcall(job.kill, job, 15)
+    end
+  end }
 end
 
 function M.models(callback)
@@ -276,12 +289,12 @@ function M.models(callback)
 end
 
 function M.request_json(path, body, callback)
-  request("POST", path, body, callback)
+  return request("POST", path, body, callback)
 end
 
 function M.complete(messages, opts, callback)
   local chat_opts = vim.tbl_extend("force", opts or {}, { stream = false })
-  M.request_json("/chat/completions", M.chat_body(messages, chat_opts), function(err, decoded)
+  return M.request_json("/chat/completions", M.chat_body(messages, chat_opts), function(err, decoded)
     if err then
       callback(err)
       return
@@ -322,7 +335,7 @@ end
 
 function M.decide(state, question_name, instructions, criteria, callback)
   local body = M.decide_body(state, question_name, instructions, criteria)
-  M.request_json("/systemone", body, function(err, decoded)
+  return M.request_json("/systemone", body, function(err, decoded)
     if err then
       callback(err)
       return
@@ -348,7 +361,11 @@ function M.stream(messages, handlers)
   local saw_reasoning = false
   local saw_content = false
   local full_text = ""
+  -- For SSE streams only the tail is kept: the final check needs the last event
+  -- or error body, not the whole reply. Non-SSE bodies stay whole so the final
+  -- JSON fallback can still decode a large single response.
   local raw = ""
+  local saw_sse = false
   local stopped = false
   local finished = false
   local job = nil
@@ -357,8 +374,14 @@ function M.stream(messages, handlers)
     if stopped or finished then
       return
     end
-    raw = raw .. chunk
     local events = sse.feed(parser, chunk)
+    if #events > 0 then
+      saw_sse = true
+    end
+    raw = raw .. chunk
+    if saw_sse and #raw > RAW_TAIL_BYTES * 2 then
+      raw = raw:sub(-RAW_TAIL_BYTES)
+    end
     for _, ev in ipairs(events) do
       if stopped or finished then
         break

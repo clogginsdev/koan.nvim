@@ -113,6 +113,21 @@ function T.run_populates_thread_quickfix_and_retry()
 
     chat.retry(thread, sidebar.render)
     h.eq(calls, 2)
+
+    local pending
+    provider.complete = function(_, _, cb) pending = cb end
+    local delayed = review.run(buf)
+    local other = chat.new_thread(buf)
+    sidebar.render(other)
+    sidebar.focus_input()
+    local input = vim.api.nvim_get_current_buf()
+    vim.api.nvim_buf_set_lines(input, 0, -1, false, { "draft" })
+    local before = vim.fn.getqflist()
+    pending(nil, vim.json.encode({ intro = "Later", notes = {}, good = "ok" }))
+    h.eq(chat.current == other, true)
+    h.eq(vim.api.nvim_buf_get_lines(input, 0, -1, false), { "draft" })
+    h.eq(vim.fn.getqflist(), before)
+    h.eq(delayed.turns[1].review.intro, "Later")
   end)
 
   provider.complete = orig_complete

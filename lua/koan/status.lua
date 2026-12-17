@@ -3,7 +3,7 @@ local sidebar = require("koan.sidebar")
 
 local M = {}
 
-local SPINNER = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
+local SPINNER = require("koan.loader").FRAMES
 local spinner_idx = 0
 
 function M.get()

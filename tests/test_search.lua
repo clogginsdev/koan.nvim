@@ -685,4 +685,55 @@ function T.verify_text_handles_multiple_urls_and_punctuation()
   end
 end
 
+function T.removing_links_preserves_unrelated_delimiters_and_spacing()
+  local lookup, result = search.lookup
+  search.lookup = function(_, cb) cb(nil) end
+  local code = "```python\ndef greet():\n    return  []\n\n\n```\nTry `greet()`"
+  local links = " (https://bad.example/foo). See [docs](https://bad.example/foo) <https://bad.example/foo> here."
+  search.verify_text(code .. links, {}, function(out)
+    result = out
+  end)
+  search.lookup = lookup
+  h.eq(result, code .. ". See docs here.")
+end
+
+function T.deadline_keeps_verified_links_and_drops_stalled_ones_once()
+  config.setup({ timeout_seconds = 30, search = { timeout_seconds = 0.1 } })
+  local system = vim.system
+  local slow = "https://www.lua.org/manual/5.4/slow"
+  local fast = "https://www.lua.org/manual/5.4/fast"
+  local pending, result, killed
+  local count = 0
+  vim.system = function(args, _, cb)
+    for i, arg in ipairs(args) do
+      if arg == "--max-time" then
+        h.ok(tonumber(args[i + 1]) <= 0.1)
+      end
+    end
+    if args[#args] == fast then
+      cb({ code = 0, stdout = "\n200" })
+    elseif vim.tbl_contains(args, "-I") then
+      cb({ code = 0, stdout = "\n405" })
+    else
+      pending = cb
+      return { kill = function() killed = true end }
+    end
+  end
+  local ok, err = pcall(with_temp_cache, function()
+    search.verify_text("Read [this](" .. slow .. ") and " .. fast, { filetype = "lua" }, function(text)
+      result = text
+      count = count + 1
+    end)
+    wait_done(function() return result ~= nil end)
+    h.eq(result, "Read this and " .. fast)
+    h.ok(killed)
+    pending({ code = 0, stdout = "\n200" })
+    vim.wait(30, function() return false end)
+    h.eq(count, 1)
+  end)
+  vim.system = system
+  config.setup()
+  assert(ok, err)
+end
+
 return T

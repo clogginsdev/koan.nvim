@@ -98,7 +98,7 @@ function T.build_lines_compact_answer_and_scrolls_long_body()
     "How many tokens get added on that call?",
   }, "\n")
   local wrapped, _, wrapped_input = ask.build_lines(thread, 60)
-  h.ok(#wrapped <= 14, "first exchange must fit within MAX_HEIGHT")
+  h.ok(#wrapped <= ask.MAX_HEIGHT, "first exchange must fit within MAX_HEIGHT")
   h.eq(wrapped[3], "you  why does this fill up so fast after a pause?")
   h.ok(has_line(wrapped, "How many tokens get added on that call?"))
   h.ok(has_line(wrapped, "Hint 1/3  question"))
@@ -110,7 +110,7 @@ function T.build_lines_compact_answer_and_scrolls_long_body()
     thread.turns[#thread.turns + 1] = { role = "assistant", content = "Reply line " .. i, time = 0 }
   end
   local clipped, _, clipped_input = ask.build_lines(thread, 60)
-  h.ok(#clipped <= 14, "height must cap at 14 rows")
+  h.ok(#clipped <= ask.MAX_HEIGHT, "height must cap at MAX_HEIGHT rows")
   h.eq(clipped[3], "you  Follow-up 6")
   h.eq(clipped[clipped_input], "› ")
   h.eq(clipped[#clipped], "n next hint · <C-o> move to sidebar · q close")
@@ -122,7 +122,7 @@ function T.build_lines_compact_answer_and_scrolls_long_body()
   end
   thread.turns[#thread.turns] = { role = "assistant", content = table.concat(long_lines, "\n"), time = 0 }
   local long_clipped, _, long_input = ask.build_lines(thread, 60)
-  h.ok(#long_clipped <= 14, "long reply must cap at 14 rows")
+  h.ok(#long_clipped <= ask.MAX_HEIGHT, "long reply must cap at MAX_HEIGHT rows")
   h.ok(long_clipped[1]:find("Ask about L34–39", 1, true), "title must stay visible on long follow-up")
   h.ok(has_line(long_clipped, "Hint 1/3  question"), "hint must stay visible on long follow-up")
   h.eq(long_clipped[long_input], "› ")
@@ -214,6 +214,17 @@ function T.ask_redraw_sets_followup_placeholder_and_title_hl()
     h.eq(fmarks[1][4].hl_group, "KoanFloatTitle")
     h.eq(fmarks[1][4].hl_eol, true)
 
+    thread.status = "thinking"
+    ask.redraw(thread)
+    local row = vim.api.nvim_win_get_cursor(fwin)[1]
+    vim.api.nvim_buf_set_lines(fbuf, row - 1, row, false, { "› draft" })
+    local tick = vim.api.nvim_buf_get_changedtick(fbuf)
+    vim.wait(220, function() return false end)
+    h.eq(vim.api.nvim_buf_get_changedtick(fbuf), tick, "loader should not rewrite the popup")
+    thread.status = "idle"
+    ask.refresh(thread)
+    h.ok(vim.tbl_contains(vim.api.nvim_buf_get_lines(fbuf, 0, -1, false), "› draft"))
+
     vim.api.nvim_win_close(fwin, true)
   end)
 
@@ -248,17 +259,17 @@ function T.build_lines_strips_fences_and_caps_long_single_reply()
   h.eq(thread.turns[2].content, raw, "fence stripping must be display-only")
 
   local long_reply = {}
-  for i = 1, 16 do
+  for i = 1, ask.MAX_HEIGHT + 10 do
     long_reply[i] = string.format("Answer line %02d", i)
   end
   thread.turns[2].content = table.concat(long_reply, "\n")
   local capped, _, input_row = ask.build_lines(thread, 60)
-  h.ok(#capped <= 14, "single long reply must cap at MAX_HEIGHT")
+  h.ok(#capped <= ask.MAX_HEIGHT, "single long reply must cap at MAX_HEIGHT")
   h.ok(capped[1]:find("Ask about L5–8", 1, true), "title must stay visible when reply is long")
   h.ok(has_line(capped, "Hint 1/3  question"), "hint row must stay visible")
   h.eq(capped[input_row], "› ", "input row must stay visible")
   h.eq(capped[#capped], "n next hint · <C-o> move to sidebar · q close", "footer must stay visible")
-  h.ok(has_line(capped, "Answer line 16"), "tail of long assistant text must be kept")
+  h.ok(has_line(capped, string.format("Answer line %02d", ask.MAX_HEIGHT + 10)), "tail of long assistant text must be kept")
   h.eq(has_line(capped, "Answer line 01"), false, "start of long assistant text should be clipped")
 
   h.eq(has_line(capped, "you  what does this do?"), false, "you-line should clip when exchange exceeds max_body")
@@ -269,7 +280,7 @@ function T.build_lines_strips_fences_and_caps_long_single_reply()
   h.ok(has_line(smaller, "Hint 1/3  question"))
   h.eq(smaller[small_input], "› ")
   h.eq(smaller[#smaller], "n next hint · <C-o> move to sidebar · q close")
-  h.ok(has_line(smaller, "Answer line 16"))
+  h.ok(has_line(smaller, string.format("Answer line %02d", ask.MAX_HEIGHT + 10)))
 
   for _, tight_cap in ipairs({ 6, 5, 4 }) do
     local tight, _, tight_input = ask.build_lines(thread, 60, tight_cap)
@@ -355,6 +366,156 @@ function T.ask_open_sets_clean_float_window_options()
     for k, v in pairs(saved) do
       vim.wo[code_win][k] = v
     end
+  end
+  vim.api.nvim_buf_delete(buf, { force = true })
+  config.setup()
+  if not ok then
+    error(err)
+  end
+end
+
+
+function T.build_lines_scrolls_through_long_reply()
+  config.setup({ border = "none" })
+  local buf = vim.api.nvim_create_buf(false, true)
+  local thread = chat.new_thread(buf, {
+    source = "float",
+    mode = "ask",
+    selection = { start_line = 1, end_line = 1, lines = { "x" } },
+  })
+  local answer = {}
+  local count = ask.MAX_HEIGHT + 10
+  for i = 1, count do
+    answer[i] = string.format("Answer line %02d", i)
+  end
+  thread.turns = {
+    { role = "user", content = "what now?", time = 0 },
+    { role = "assistant", content = table.concat(answer, "\n"), time = 0 },
+  }
+
+  local tail, _, _, info = ask.build_lines(thread, 60)
+  h.ok(info.max_scroll > 0, "long reply should be scrollable")
+  h.eq(info.scroll, 0)
+  h.ok(has_line(tail, string.format("Answer line %02d", count)), "tail visible by default")
+  h.eq(has_line(tail, "Answer line 01"), false, "start clipped by default")
+  h.ok(tail[1]:find("scroll", 1, true) ~= nil, "title hints that the reply scrolls")
+
+  local top, _, _, top_info = ask.build_lines(thread, 60, nil, info.max_scroll)
+  h.eq(top_info.scroll, info.max_scroll)
+  h.eq(has_line(top, "Answer line 01"), true, "scrolling reaches the start")
+  h.eq(has_line(top, string.format("Answer line %02d", count)), false, "scrolling moves past the tail")
+
+  local clamped, _, _, clamped_info = ask.build_lines(thread, 60, nil, info.max_scroll + 50)
+  h.eq(clamped_info.scroll, info.max_scroll, "scroll offset must clamp")
+  h.ok(has_line(clamped, "Answer line 01"))
+
+  config.setup()
+  vim.api.nvim_buf_delete(buf, { force = true })
+end
+
+
+function T.ask_float_scroll_keymap_moves_through_long_reply()
+  config.setup({ border = "none" })
+  local code_win = sidebar.code_win()
+  vim.api.nvim_set_current_win(code_win)
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_set_current_buf(buf)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "a", "b", "c" })
+
+  local ok, err = pcall(function()
+    ask.open(false)
+    vim.cmd("stopinsert")
+    local fwin = vim.api.nvim_get_current_win()
+    local fbuf = vim.api.nvim_win_get_buf(fwin)
+    local thread = chat.new_thread(buf, {
+      source = "float",
+      mode = "ask",
+      selection = { start_line = 1, end_line = 1, lines = { "a" } },
+    })
+    local answer = {}
+    local count = ask.MAX_HEIGHT + 10
+    for i = 1, count do
+      answer[i] = string.format("Answer line %02d", i)
+    end
+    thread.turns = {
+      { role = "user", content = "what now?", time = 0 },
+      { role = "assistant", content = table.concat(answer, "\n"), time = 0 },
+    }
+    ask.redraw(thread)
+
+    local k_cb = nil
+    for _, m in ipairs(vim.api.nvim_buf_get_keymap(fbuf, "n")) do
+      if m.lhs == "k" and m.callback then
+        k_cb = m.callback
+      end
+    end
+    h.ok(k_cb ~= nil, "ask float must map k to scroll up")
+    local before = table.concat(vim.api.nvim_buf_get_lines(fbuf, 0, -1, false), "\n")
+    h.ok(before:find(string.format("Answer line %02d", count), 1, true) ~= nil)
+    for _ = 1, ask.MAX_HEIGHT + 20 do
+      k_cb()
+    end
+    local after = table.concat(vim.api.nvim_buf_get_lines(fbuf, 0, -1, false), "\n")
+    h.ok(after:find("Answer line 01", 1, true) ~= nil, "scrolling to top must reveal the start")
+
+    vim.api.nvim_win_close(fwin, true)
+  end)
+
+  vim.cmd("stopinsert")
+  if vim.api.nvim_win_is_valid(code_win) then
+    vim.api.nvim_set_current_win(code_win)
+  end
+  vim.api.nvim_buf_delete(buf, { force = true })
+  config.setup()
+  if not ok then
+    error(err)
+  end
+end
+
+
+function T.global_next_targets_open_ask_float_thread()
+  config.setup({ border = "none" })
+  local code_win = sidebar.code_win()
+  local orig_win = vim.api.nvim_get_current_win()
+  vim.api.nvim_set_current_win(code_win)
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_set_current_buf(buf)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "a", "b", "c" })
+
+  local orig_next = chat.next
+  local captured = nil
+  chat.next = function(thread)
+    captured = thread
+  end
+
+  local orig_notify = vim.notify
+  local notified = {}
+  vim.notify = function(msg)
+    notified[#notified + 1] = msg
+  end
+
+  local ok, err = pcall(function()
+    require("koan").setup({ check_on_startup = false })
+    ask.open(false)
+    vim.cmd("stopinsert")
+    local thread = ask.current()
+    h.ok(thread ~= nil, "open ask float must expose its thread")
+    vim.cmd("Koan next")
+    h.eq(captured, thread, "global next must use the ask float thread")
+    h.eq(#notified, 0, "global next must not report nothing to step through")
+  end)
+
+  chat.next = orig_next
+  vim.notify = orig_notify
+  vim.cmd("stopinsert")
+  require("koan.ask").open(false)
+  -- close any float left open
+  local cur = vim.api.nvim_get_current_win()
+  if cur ~= code_win then
+    pcall(vim.api.nvim_win_close, cur, true)
+  end
+  if vim.api.nvim_win_is_valid(orig_win) then
+    vim.api.nvim_set_current_win(orig_win)
   end
   vim.api.nvim_buf_delete(buf, { force = true })
   config.setup()

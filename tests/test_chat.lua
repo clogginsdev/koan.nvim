@@ -232,6 +232,28 @@ function T.next_raises_hint_level_and_sends()
   vim.api.nvim_buf_delete(buf, { force = true })
 end
 
+function T.next_after_stop_keeps_the_unanswered_question_and_prior_exchange()
+  local buf = make_buf(nil, { "local n = 0" })
+  local thread = chat.new_thread(buf)
+  local sent
+  with_stubs({
+    stream = function(messages) sent = messages end,
+    guard_run = passthrough_guard,
+  }, function()
+    thread.turns = { { role = "user", content = "Why?" }, { role = "assistant", content = "Which loop?" } }
+    chat.send(thread, "Why does the loop skip the first item?")
+    chat.stop(thread)
+    chat.next(thread)
+    h.eq(sent[3], thread.turns[1])
+    h.eq(sent[4], thread.turns[2])
+    h.ok(sent[#sent].content:find("Why does the loop skip the first item?", 1, true))
+    h.ok(sent[#sent].content:find("Hint level 2/3", 1, true))
+    h.eq(#sent, 5)
+    chat.stop(thread)
+  end)
+  vim.api.nvim_buf_delete(buf, { force = true })
+end
+
 function T.start_mode_uses_checked_json_and_adds_steps()
   local complete_called = false
   local captured_opts = nil
@@ -388,6 +410,89 @@ function T.example_and_hint_link_verification()
   if not ok then
     error(err)
   end
+end
+
+function T.live_chat_follows_buffer_renames()
+  local buf = vim.api.nvim_create_buf(false, true)
+  local thread = chat.new_thread(buf)
+  local path = vim.fn.tempname()
+  vim.api.nvim_buf_set_name(buf, path)
+  h.ok(chat.can_send(thread))
+  h.eq(thread.file, path)
+  vim.api.nvim_buf_set_name(buf, path .. ".lua")
+  vim.bo[buf].filetype = "lua"
+  h.ok(chat.can_send(thread))
+  h.eq(thread.file, path .. ".lua")
+  h.eq(thread.filetype, "lua")
+  vim.api.nvim_buf_delete(buf, { force = true })
+end
+
+function T.stop_while_checking_blocks_regeneration()
+  local buf = make_buf(nil, { "local x" })
+  local thread = chat.new_thread(buf)
+  local calls, pending = 0, nil
+  local original = provider.decide
+  provider.decide = function(_, _, _, _, cb) pending = cb end
+  with_stubs({
+    stream = function(_, handlers)
+      calls = calls + 1
+      handlers.on_done("What do you expect?")
+    end,
+  }, function()
+    chat.send(thread, "why?")
+    chat.stop(thread)
+    provider.decide = original
+    pending(nil, 1)
+    h.eq(calls, 1)
+    h.eq(thread.status, "stopped")
+  end)
+  vim.api.nvim_buf_delete(buf, { force = true })
+end
+
+function T.tight_budget_keeps_selection_and_checks_the_same_snapshot()
+  local lines = {}
+  for i = 1, 10000 do
+    lines[i] = string.format("local total%d = price%d * quantity%d", i, i, i)
+  end
+  local buf = make_buf(nil, lines, "lua")
+  local thread = chat.new_thread(buf, {
+    selection = { start_line = 9999, end_line = 9999, lines = { lines[9999] } },
+  })
+  for i = 1, 20 do
+    thread.turns[i] = { role = i % 2 == 1 and "user" or "assistant", content = string.rep("a", 400) }
+  end
+  config.setup({ max_context_tokens = 2048, guard = { max_context_tokens = 1024 } })
+  local original, read = provider.decide, vim.api.nvim_buf_get_lines
+  local reads, checks = 0, 0
+  vim.api.nvim_buf_get_lines = function(b, ...)
+    if b == buf then reads = reads + 1 end
+    return read(b, ...)
+  end
+  provider.decide = function(state, question, instructions, criteria, cb)
+    checks = checks + 1
+    local body = provider.decide_body(state, question, instructions, criteria)
+    h.ok(config.estimate_tokens(vim.json.encode(body)) <= 1024)
+    h.ok(state:find(lines[9999], 1, true))
+    cb(nil, 0)
+  end
+  local ok, err = pcall(with_stubs, {
+    stream = function(messages, handlers)
+      local body = provider.chat_body(messages, { stream = true })
+      h.ok(config.estimate_tokens(vim.json.encode(body)) <= 2048)
+      h.ok(messages[2].content:find(lines[9999], 1, true))
+      h.ok(messages[#messages].content:find("why?", 1, true))
+      h.eq((#messages - 3) % 2, 0)
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "new text" })
+      handlers.on_done("What changes?")
+    end,
+  }, function()
+    chat.send(thread, "why?")
+    h.eq(reads, 1)
+    h.eq(checks, 1)
+  end)
+  provider.decide, vim.api.nvim_buf_get_lines = original, read
+  vim.api.nvim_buf_delete(buf, { force = true })
+  assert(ok, err)
 end
 
 return T

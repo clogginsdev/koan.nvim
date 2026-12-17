@@ -273,4 +273,29 @@ function T.conflict_detection_and_health_warn()
   end
 end
 
+function T.startup_model_check_is_deferred_until_first_use()
+  local orig = provider.check_models
+  local calls = 0
+  provider.check_models = function(cb)
+    calls = calls + 1
+    cb(true, "ok")
+  end
+
+  local ok, err = pcall(function()
+    koan.setup({ keymaps = false })
+    h.eq(calls, 0, "setup should not hit the network")
+
+    vim.cmd("Koan toggle")
+    h.eq(calls, 1, "first use should run the check")
+    vim.cmd("Koan toggle")
+    h.eq(calls, 1, "the check should run once per setup")
+  end)
+
+  provider.check_models = orig
+  koan.setup({ check_on_startup = false, keymaps = false })
+  if not ok then
+    error(err)
+  end
+end
+
 return T

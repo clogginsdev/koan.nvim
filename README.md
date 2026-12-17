@@ -1,12 +1,14 @@
 # koan.nvim
 
-Koan is a Neovim coding coach that helps you think through your code without writing it for you. It asks guiding questions, gives staged hints, reviews your files on request or on save, and quotes official documentation, while never editing your buffers or supplying fixes for your file.
+Koan is a coding coach for Neovim. Ask about a selection, work through a problem one hint at a time, or review a file without leaving the editor. Koan explains concepts and can show small examples using different names or data. It never edits your source files.
+
+[First question](#ask-your-first-question) · [Reviews](#reviews) · [Providers](#providers) · [Keymaps](#keymaps) · [History](#history-and-local-data)
 
 ## Requirements
 
 - Neovim 0.10+ (0.11+ recommended)
 - `curl`
-- An OpenAI-compatible chat-completions provider (defaults to SubQ Savant with `SUBQ_API_KEY`; local providers like Ollama need no key)
+- An OpenAI-compatible chat-completions provider. By default, set `SUBQ_API_KEY` in the environment that launches Neovim. For a local model without a key, see [Ollama](#providers).
 
 ## Install
 
@@ -21,9 +23,43 @@ With [lazy.nvim](https://github.com/folke/lazy.nvim):
 }
 ```
 
-You can display the current coach status in your statusline with `require("koan").status()`.
+Run `:checkhealth koan` to check your setup. Use `:help koan` for an in-editor reference or add `require("koan").status()` to your statusline.
+
+**Before you save:** Koan automatically reviews normal file buffers every second save by default, even with the sidebar closed. Requests can send the file path, source text, and conversation to your configured provider. Selecting lines focuses a question; it does **not** prevent surrounding code from being sent as context.
+
+## Ask your first question
+
+1. Select a few lines in Visual mode and press `<leader>pa`. For a specific range, try `:12,18Koan ask`.
+2. Type a question like “Why does this loop skip the first item?” and press `<CR>`.
+3. Press `n` in the popup for another hint or `<C-o>` to continue the same thread in the sidebar. Press `q` in Normal mode to close the popup.
+
+For a new problem, use `:Koan pick`. **Getting started** breaks a goal into steps. **I'm stuck** starts with a question, then explains the concept, then points to where to look. **Review** checks the current file. For a regular chat, open the sidebar with `:Koan` or `<leader>pp`.
+
+## Reviews
+
+| | On demand | On save |
+| --- | --- | --- |
+| Start | `:Koan review` or `<leader>pr` | Every `review.every_nth_save` saves per buffer (default: 2) |
+| Scope | Current file, within the context limit | First scan requests the file; later scans prioritize changed lines and revisit stale notes |
+| Results | Sidebar notes, signs, and a quickfix list | Inline notes (default: 3 visible) and a quickfix list |
+
+Open `:copen` to see the quickfix list. On a marked line, use `<leader>pw` to see why the coach flagged it. In the explanation window, press `n` for a hint, `s` to **re-check** your edit, or `d` to dismiss the note for this session. A changed line gets a hollow diamond until it is checked again.
+
+Save reviews use a snapshot. Editing the file while a scan is running invalidates its results. When a batch of changed lines is too large for the generator or the guard, Koan carries unsent lines forward to later scans, accounting for insertions and deletions. A line that cannot fit on its own is skipped with a warning rather than blocking later reviews.
 
 ## Setup defaults
+
+Pass only the options you want to change. For example, to put the sidebar on the left and review every save:
+
+```lua
+require("koan").setup({
+  sidebar = { position = "left" },
+  review = { every_nth_save = 1 },
+})
+```
+
+<details>
+<summary>All default options and trusted documentation sites</summary>
 
 ```lua
 require("koan").setup({
@@ -45,6 +81,7 @@ require("koan").setup({
   guard = { enabled = true, threshold = 0.5, max_regenerations = 2 },
   review = { every_nth_save = 2, max_visible = 3 },
   search = {
+    timeout_seconds = 4,
     provider = "exa",
     api_key_env = "EXA_API_KEY",
     trusted = {
@@ -90,11 +127,15 @@ require("koan").setup({
 })
 ```
 
-`max_context_tokens` defaults to `4,000,000` for models starting with `subq-savant` and `128,000` for other models. Context size is estimated as rough `chars/4` (`math.floor((#text + 3) / 4)`), and when a request exceeds the limit, Koan trims the file-context message from the end while keeping the system prompt and your question intact.
+</details>
+
+`max_context_tokens` defaults to `4,000,000` for models starting with `subq-savant` and `128,000` for other models. Koan estimates one token per four bytes of the JSON request, prioritizing instructions, your question and selected or changed lines over background code and older turns. The guard has its own `guard.max_context_tokens` limit (by default the smaller of the generation limit and `128,000`). If the full reply and necessary source cannot fit, Koan holds the reply back.
 
 ## Providers
 
-Koan works with any OpenAI-compatible `/chat/completions` endpoint. If `api_key_env` is unset or empty, no `Authorization` header is sent.
+Choose one setup below. Chat uses streaming `/chat/completions`; reviews and Getting started request structured JSON with `response_format.json_schema`. Check that your model supports these features.
+
+`provider.api_key_env` names an environment variable, not the key itself. Omitting it inherits `SUBQ_API_KEY`, even if you change providers. Set it explicitly for each provider, or use `""` to send no `Authorization` header.
 
 SubQ (default):
 
@@ -155,7 +196,7 @@ Global keymaps exist only under `keymaps.prefix` (default `"<leader>p"`). Koan n
 - Change the prefix for all maps: `keymaps = { prefix = "<leader>k" }`
 - Disable an individual map: `keymaps = { review = false }`
 - Disable all global maps: `keymaps = false` (`keymaps = true` uses the defaults)
-- Review notes in the quickfix list use Neovim's built-in `]q` and `[q` (`:cnext` / `:cprevious`); Koan does not remap them.
+- Use `:cnext` / `:cprevious` or Neovim's `]q` / `[q` where available. Koan does not remap them.
 
 | Mode | Default | Config key | Action |
 | --- | --- | --- | --- |
@@ -165,25 +206,50 @@ Global keymaps exist only under `keymaps.prefix` (default `"<leader>p"`). Koan n
 | `n` | `<leader>pb` | `back` | Previous hint or step |
 | `n` | `<leader>pr` | `review` | Review current file |
 | `n` | `<leader>pe` | `example` | Explain with a docs example |
-| `n` | `<leader>ps` | `solved` | Mark Coach Review comment on cursor line as solved |
+| `n` | `<leader>ps` | `solved` | Re-check the note on this line; remove it if solved |
 | `n` | `<leader>pd` | `dismiss` | Dismiss Coach Review comment on cursor line |
 | `n` | `<leader>pw` | `why` | Open Coach Review explanation float on cursor line |
 | `x` | `<leader>pa` | `ask` | Ask about visual selection in float |
 | `x` | `<leader>pA` | `ask_sidebar` | Ask about visual selection in sidebar |
 
-Single-letter shortcuts (`q`, `r`, `s`, `n`, `d`, `1`, `2`, `3`) and `<C-o>` in the ask float are buffer-local to Koan's sidebar and floats in normal mode only.
+### Inside Koan
+
+The sidebar opens in Insert mode. Press `<CR>` to send or `<C-j>` for a newline. From your code, `<leader>pp` refocuses an open sidebar; from the sidebar it closes both panes and returns you to your code.
+
+These shortcuts are local to Koan in Normal mode:
+
+| Where | Keys |
+| --- | --- |
+| Either sidebar pane | `q` close, `<C-c>` stop; in an empty thread, `1` Getting started, `2` I'm stuck, `3` Review |
+| Transcript | `i` / `a` focus input, `<CR>` jump to a referenced line, `r` retry |
+| Ask popup | `n` next hint, `r` retry, `<C-c>` stop, `<C-o>` move to sidebar, `q` / `<Esc>` close |
+| Long popup replies | `j` / `k`, arrow keys, `<C-u>` / `<C-d>`, Page Up / Down, or mouse wheel |
+
+You can draft a follow-up while a reply is loading. Background replies do not switch the active sidebar thread or erase its draft. Selecting a different thread clears the sidebar input.
 
 ## Commands
 
-`:Koan <subcommand>` supports:
+Run `:Koan` with no arguments to toggle the sidebar. Each config key in the [keymaps table](#keymaps) is also a subcommand, such as `:Koan example` or `:Koan ask_sidebar`. Three more commands have no default global mapping:
 
-`toggle`, `pick`, `ask`, `ask_sidebar`, `next`, `back`, `review`, `example`, `solved`, `dismiss`, `why`, `history`, `stop`, `retry`.
+- `:Koan history` picks a saved conversation.
+- `:Koan stop` cancels the active request and its scheduled retry. If you stop before the first answer, `:Koan next` still uses your question.
+- `:Koan retry` retries the last request. Offline chats retry automatically after `retry_seconds` (default: 20 seconds).
+
+When an Ask popup is open, `next`, `back`, `stop`, and `retry` target that popup before the sidebar.
+
+## History and local data
+
+Koan saves up to 100 threads in `stdpath("data")/koan/history.json`. The file contains paths and conversation text. New selection records store line numbers and a digest rather than a separate copy of the selected lines. Koan merges saves from concurrent editors under a lock. If the JSON is corrupt, Koan backs it up beside the history file with a `.corrupt` suffix and reports the backup path.
+
+A live thread follows a buffer renamed with `:file` on the next send. Restored threads stay tied to the original path. If the file is unavailable or the selection no longer matches, history opens read-only. Reopen the original file and pick the thread again, or start a new question with a fresh selection.
 
 ## Official docs links
 
+`search.timeout_seconds` defaults to 4 seconds total for a reply's link checks, including retries and optional Exa search. When time runs out, Koan shows the checked reply without unresolved links.
+
 Koan only shows a documentation link after it matches the filetype's `search.trusted` allowlist (domain plus optional path prefix, no scheme) and responds with a live 2xx or 3xx `HEAD`/`GET` check. Unverified, untrusted, or dead URLs are cleared from coach notes and stripped from chat replies.
 
-Exa search (`search.provider = "exa"`, `search.api_key_env = "EXA_API_KEY"`) is optional. When the key is set, Koan falls back to Exa restricted to `search.trusted` when a model URL is missing, untrusted, or dead, and verifies the hit before showing it. Without a key, Exa search is skipped silently and trusted live URLs from the model can still be used. Verified results are cached under `stdpath("cache")/koan`.
+Exa search is optional. With `EXA_API_KEY` set, Koan can send a search topic to Exa for a missing or failed link in a docs example or coach note. It restricts results to trusted sites and checks the returned URL. Without a key, Koan skips Exa but can still contact trusted sites to verify links, even with a local model. Koan caches lookups by topic and filetype in `stdpath("cache")/koan/docs.json`.
 
 Add filetypes in `setup()` without replacing the built-in entries:
 
@@ -201,15 +267,17 @@ require("koan").setup({
 
 Run `:checkhealth koan` to verify `curl`, API key configuration (warned if missing, since local providers do not need one), docs search status, Neovim version, keymap conflicts, and `GET {base_url}/models` for the configured model (warned if unlisted or unsupported).
 
-## How it stays code-free
+The automatic provider check runs on first command use, not when Neovim starts. Set `check_on_startup = false` to skip that check. This does not disable on-save reviews.
 
-Every request sends system instructions forbidding code or fixes for your file, and direct requests to write code are caught locally with:
+## How the guard works
+
+Every request sends system instructions forbidding code or fixes that belong in your file; short illustrative examples on different names or data are allowed. Direct requests to write the code for your file are caught locally with:
 
 > I won't write it for you. It sticks much better when the code is yours, and you're close.
 
-Before any model reply is displayed, Koan runs a no-code guard. On SubQ (`api.subq.ai`), it uses SubQ Snap (`guard_model`); on all other providers, it makes a short yes/no check with the same configured model. If the guard detects code meant for your file, Koan regenerates the answer up to `guard.max_regenerations` times and holds the reply back if it still contains code (or if the non-SubQ guard call fails or cannot be parsed).
+By default, Koan checks complete replies before displaying them. It compares code-like replies against a local source index, then checks replies that pass locally with SubQ Snap (`guard_model`) on SubQ or a yes/no call to the same model on other providers. This extra call includes the reply and file context. If a reply looks like a solution for your file, Koan tries up to `guard.max_regenerations` more times (default: 2). A failed check does not display the unchecked answer.
 
-Because of this check, a reply shows up once it is complete and checked. While it arrives, the sidebar winbar shows a spinner with "thinking" or "streaming".
+While you wait, the sidebar winbar shows a spinner. The transcript and Ask popup show a rotating braille cube with the current request status.
 
 ## Layout
 
@@ -219,6 +287,10 @@ Because of this check, a reply shows up once it is complete and checked. While i
 - `lua/koan/provider.lua` — HTTP adapter for OpenAI-compatible chat completions, structured JSON, models, and SubQ Snap decisions.
 - `lua/koan/search.lua` — trusted docs allowlist, HEAD/GET link verification, optional Exa search, and cache.
 - `lua/koan/sse.lua` — pure server-sent-events parser for streaming replies.
+- `lua/koan/loader.lua` — braille spinner and rotating braille-dot cube frames, colors, and status text for in-progress replies.
+- `lua/koan/layout.lua` — shared text wrapping, truncation, and popup placement.
+- `lua/koan/request.lua` — cancellation, job tracking, and delayed retries.
+- `lua/koan/transcript.lua` — transcript formatting and highlights.
 - `lua/koan/prompts.lua` — system prompt, context trimming, and cache-friendly message list builder.
 - `lua/koan/guard.lua` — no-code guardrail (SubQ Snap or yes/no model check) and regeneration loop.
 - `lua/koan/decline.lua` — detects code-writing requests and formats the decline reply.
@@ -237,6 +309,8 @@ Because of this check, a reply shows up once it is complete and checked. While i
 - `lua/koan/health.lua` — `:checkhealth koan` checks.
 
 ## Tests
+
+Run from the repository root. The suite uses stubbed providers and does not require API keys.
 
 ```sh
 nvim --headless -l tests/run.lua

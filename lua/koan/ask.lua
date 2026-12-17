@@ -3,6 +3,7 @@ local config = require("koan.config")
 local hints = require("koan.hints")
 local history = require("koan.history")
 local layout = require("koan.layout")
+local loader = require("koan.loader")
 local sidebar = require("koan.sidebar")
 
 local M = {}
@@ -12,7 +13,7 @@ local FLOAT_NS = vim.api.nvim_create_namespace("koan_ask_float")
 local PLACEHOLDER_NS = vim.api.nvim_create_namespace("koan_ask_placeholder")
 local AUGROUP = vim.api.nvim_create_augroup("KoanAsk", { clear = true })
 
-local MAX_HEIGHT = 14
+local MAX_HEIGHT = 24
 
 local INPUT_FOOTER = {
   { "<CR>", "KoanText" },
@@ -33,8 +34,19 @@ local ANSWER_FOOTER = {
 }
 
 local state = nil
+local loader_tick = 1
+local loader_timer = nil
+
+local function stop_loader_timer()
+  if loader_timer then
+    pcall(loader_timer.stop, loader_timer)
+    pcall(loader_timer.close, loader_timer)
+    loader_timer = nil
+  end
+end
 
 M.place = layout.place
+M.MAX_HEIGHT = MAX_HEIGHT
 
 local function parts_text(parts)
   local out = {}
@@ -83,6 +95,13 @@ local function title_text(sel)
   return string.format("Ask about L%d–%d", sel.start_line, sel.end_line)
 end
 
+function M.current()
+  if not state or not state.win or not vim.api.nvim_win_is_valid(state.win) then
+    return nil
+  end
+  return state.thread
+end
+
 function M.active()
   if not state or not state.win or not vim.api.nvim_win_is_valid(state.win) then
     return nil
@@ -109,7 +128,7 @@ local function strip_fences(text)
   return table.concat(out, "\n")
 end
 
-function M.build_lines(thread, width, max_height)
+function M.build_lines(thread, width, max_height, scroll)
   width = type(width) == "number" and width or 60
   local cap = math.max(1, math.min(MAX_HEIGHT, type(max_height) == "number" and max_height or MAX_HEIGHT))
   local sel = (thread and thread.selection) or { start_line = 1, end_line = 1 }
@@ -177,7 +196,11 @@ function M.build_lines(thread, width, max_height)
 
     if thread then
       if thread.status == "thinking" or thread.status == "streaming" then
-        body[#body + 1] = make_line_row("▍", "KoanTutor")
+        for i, parts in ipairs(loader.parts(thread.status, loader_tick)) do
+          local row = make_parts_row(parts)
+          row.frame_row = i
+          body[#body + 1] = row
+        end
         body[#body + 1] = { text = "", hls = {} }
       elseif thread.status == "offline" then
         local msg = "✕ Can't reach " .. (config.options.model_name or "SubQ Savant")
@@ -239,16 +262,42 @@ function M.build_lines(thread, width, max_height)
   end
 
   local max_body = math.max(0, cap - #top - #bottom)
-  local body_start = 1
-  if #body > max_body then
-    if last_user_row and (#body - last_user_row + 1) <= max_body then
-      body_start = last_user_row
+  local body_total = #body
+  local tail_start = 1
+  if body_total > max_body then
+    if last_user_row and (body_total - last_user_row + 1) <= max_body then
+      tail_start = last_user_row
     else
-      body_start = #body - max_body + 1
+      tail_start = body_total - max_body + 1
     end
-    while #top > 0 and body[body_start] and body[body_start].text == "" do
-      body_start = body_start + 1
+    while #top > 0 and body[tail_start] and body[tail_start].text == "" do
+      tail_start = tail_start + 1
     end
+  end
+
+  -- scroll counts body rows up from the tail; 0 follows the newest lines.
+  local max_scroll = math.max(0, tail_start - 1)
+  local scroll_offset = math.min(math.max(0, math.floor(tonumber(scroll) or 0)), max_scroll)
+  local body_start, body_end = 1, body_total
+  if body_total > max_body then
+    body_start = math.max(1, tail_start - scroll_offset)
+    body_end = scroll_offset == 0 and body_total or math.min(body_total, body_start + max_body - 1)
+  end
+  local scroll_info = {
+    scroll = scroll_offset,
+    max_scroll = max_scroll,
+    total = body_total,
+    first = body_start,
+    last = body_end,
+    loader_rows = {},
+  }
+
+  if borderless and top[1] and scroll_info.max_scroll > 0 then
+    local subtitle = "only these lines · j/k scroll"
+    top[1] = {
+      text = layout.title_row(title, subtitle, width),
+      hls = { { hl_group = "KoanFloatTitle", col_start = 0, col_end = -1 } },
+    }
   end
 
   local lines = {}
@@ -258,6 +307,9 @@ function M.build_lines(thread, width, max_height)
   local function append_row(entry)
     local row = #lines
     lines[row + 1] = entry.text
+    if entry.frame_row then
+      scroll_info.loader_rows[entry.frame_row] = row
+    end
     if entry.is_input then
       input_row = row + 1
     end
@@ -275,14 +327,14 @@ function M.build_lines(thread, width, max_height)
   for _, entry in ipairs(top) do
     append_row(entry)
   end
-  for i = body_start, #body do
+  for i = body_start, body_end do
     append_row(body[i])
   end
   for _, entry in ipairs(bottom) do
     append_row(entry)
   end
 
-  return lines, highlights, input_row
+  return lines, highlights, input_row, scroll_info
 end
 
 local function clear_selection(buf)
@@ -310,6 +362,7 @@ local function close_float(save_history)
   local current = state
   state = nil
 
+  stop_loader_timer()
   vim.api.nvim_clear_autocmds({ group = AUGROUP })
   clear_selection(current.code_buf)
   if save_history and current.thread and #(current.thread.turns or {}) > 0 then
@@ -393,6 +446,28 @@ local function win_config(code_win, pos, width, sel, input_only)
   return cfg
 end
 
+local function place_popup(code_win, s, e, height)
+  local pos = layout.place(code_win, s, e, height)
+  if pos.height < height then
+    local info = vim.fn.getwininfo(code_win)[1] or {}
+    local win_h = info.height or vim.api.nvim_win_get_height(code_win)
+    local border_h = config.options.border ~= "none" and 2 or 0
+    local overlay_h = math.min(height, math.max(1, win_h - border_h))
+    if overlay_h > pos.height then
+      return { row = 0, col = pos.col, height = overlay_h }
+    end
+  end
+  return pos
+end
+
+function M.refresh(thread)
+  if thread and (not state or thread ~= state.thread) then
+    sidebar.refresh(thread)
+    return
+  end
+  M.redraw(thread)
+end
+
 function M.redraw(thread)
   if not state then
     return
@@ -408,17 +483,32 @@ function M.redraw(thread)
   end
 
   local thr = thread or state.thread
+  local turn_count = #((thr and thr.turns) or {})
+  local same_thread = state.thread == thr
+  if not same_thread or state.turn_count ~= turn_count then
+    state.scroll = 0
+  end
   state.thread = thr
+  state.turn_count = turn_count
   local sel = thr.selection
   local info = vim.fn.getwininfo(state.code_win)[1] or {}
   local width = float_width(state.code_win, info.textoff or 0)
-  local lines, hls, input_row = M.build_lines(thr, width)
+  local scroll = state.scroll or 0
+  local lines, hls, input_row, scroll_info = M.build_lines(thr, width, nil, scroll)
   local height = math.min(MAX_HEIGHT, math.max(1, #lines))
-  local pos = M.place(state.code_win, sel.start_line, sel.end_line, height)
+  local pos = place_popup(state.code_win, sel.start_line, sel.end_line, height)
   if pos.height < #lines then
-    lines, hls, input_row = M.build_lines(thr, width, pos.height)
+    lines, hls, input_row, scroll_info = M.build_lines(thr, width, pos.height, scroll)
   end
+  local cursor = vim.api.nvim_win_get_cursor(state.win)
+  local draft = vim.api.nvim_buf_get_lines(state.buf, state.input_row - 1, state.input_row, false)[1]
+  local col = cursor[1] == state.input_row and cursor[2] or #"› "
+  lines[input_row] = same_thread and draft or lines[input_row]
   state.input_row = input_row
+  state.loader_rows = scroll_info.loader_rows
+  state.loader_marks = {}
+  state.scroll = scroll_info.scroll
+  state.max_scroll = scroll_info.max_scroll
 
   vim.api.nvim_buf_set_lines(state.buf, 0, -1, false, lines)
   apply_highlights(state.buf, lines, hls)
@@ -429,8 +519,55 @@ function M.redraw(thread)
     win_config(state.code_win, pos, width, sel, is_input_state(thr))
   )
 
-  local col = math.min(#"› ", #(lines[input_row] or ""))
-  pcall(vim.api.nvim_win_set_cursor, state.win, { input_row, col })
+  pcall(vim.api.nvim_win_set_cursor, state.win, { input_row, math.min(col, #lines[input_row]) })
+
+  local busy = thr.status == "thinking" or thr.status == "streaming"
+  if busy then
+    if not loader_timer then
+      loader_timer = vim.uv.new_timer()
+      local timer = loader_timer
+      loader_timer:start(
+        100,
+        100,
+        vim.schedule_wrap(function()
+          if timer ~= loader_timer then
+            return
+          end
+          if not state or not vim.api.nvim_buf_is_valid(state.buf) then
+            stop_loader_timer()
+            return
+          end
+          local status = state.thread.status
+          if status ~= "thinking" and status ~= "streaming" then
+            stop_loader_timer()
+            return
+          end
+          loader_tick = (loader_tick % loader.CUBE_FRAMES) + 1
+          local frame = loader.parts(status, loader_tick)
+          for i, row in pairs(state.loader_rows) do
+            state.loader_marks[i] = vim.api.nvim_buf_set_extmark(state.buf, FLOAT_NS, row, 0, {
+              id = state.loader_marks[i], virt_text = frame[i], virt_text_pos = "overlay", strict = false,
+            })
+          end
+        end)
+      )
+    end
+  else
+    stop_loader_timer()
+  end
+end
+
+local function scroll_by(delta)
+  if not state then
+    return
+  end
+  local max_scroll = state.max_scroll or 0
+  local next_scroll = math.max(0, math.min(max_scroll, (state.scroll or 0) + delta))
+  if next_scroll == (state.scroll or 0) then
+    return
+  end
+  state.scroll = next_scroll
+  M.redraw(state.thread)
 end
 
 local function submit_prompt()
@@ -445,7 +582,9 @@ local function submit_prompt()
     return
   end
   vim.cmd("stopinsert")
-  chat.send(state.thread, text, M.redraw)
+  state.scroll = 0
+  vim.api.nvim_buf_set_lines(state.buf, row - 1, row, false, { "› " })
+  chat.send(state.thread, text, M.refresh)
 end
 
 local function move_to_sidebar()
@@ -453,10 +592,13 @@ local function move_to_sidebar()
     return
   end
   local thread = state.thread
+  local sel = thread and thread.selection
   vim.cmd("stopinsert")
   close_float(false)
   sidebar.open()
   sidebar.render(thread)
+  local placeholder = sel and string.format("Ask about L%d–%d…", sel.start_line, sel.end_line) or nil
+  sidebar.focus_input(placeholder)
 end
 
 function M.open(to_sidebar)
@@ -494,7 +636,7 @@ function M.open(to_sidebar)
   local width = float_width(code_win, info.textoff or 0)
   local lines, hls, input_row = M.build_lines(thread, width)
   local height = math.min(MAX_HEIGHT, math.max(1, #lines))
-  local pos = M.place(code_win, s, e, height)
+  local pos = place_popup(code_win, s, e, height)
   if pos.height < #lines then
     lines, hls, input_row = M.build_lines(thread, width, pos.height)
   end
@@ -532,6 +674,8 @@ function M.open(to_sidebar)
     code_buf = code_buf,
     thread = thread,
     input_row = input_row,
+    scroll = 0,
+    max_scroll = 0,
   }
 
   local function map(mode, lhs, rhs, desc)
@@ -539,6 +683,36 @@ function M.open(to_sidebar)
   end
 
   map({ "n", "i" }, "<CR>", submit_prompt, "Koan: submit question")
+  map("n", "k", function()
+    scroll_by(1)
+  end, "Koan: scroll answer up")
+  map("n", "j", function()
+    scroll_by(-1)
+  end, "Koan: scroll answer down")
+  map("n", "<Up>", function()
+    scroll_by(1)
+  end, "Koan: scroll answer up")
+  map("n", "<Down>", function()
+    scroll_by(-1)
+  end, "Koan: scroll answer down")
+  map("n", "<C-u>", function()
+    scroll_by(5)
+  end, "Koan: scroll answer up")
+  map("n", "<C-d>", function()
+    scroll_by(-5)
+  end, "Koan: scroll answer down")
+  map("n", "<PageUp>", function()
+    scroll_by(5)
+  end, "Koan: scroll answer up")
+  map("n", "<PageDown>", function()
+    scroll_by(-5)
+  end, "Koan: scroll answer down")
+  map({ "n", "i" }, "<ScrollWheelUp>", function()
+    scroll_by(3)
+  end, "Koan: scroll answer up")
+  map({ "n", "i" }, "<ScrollWheelDown>", function()
+    scroll_by(-3)
+  end, "Koan: scroll answer down")
   map("n", "q", function()
     close_float(true)
   end, "Koan: close ask float")
@@ -547,12 +721,13 @@ function M.open(to_sidebar)
   end, "Koan: close ask float")
   map("n", "n", function()
     if state then
-      chat.next(state.thread, M.redraw)
+      chat.next(state.thread, M.refresh)
     end
   end, "Koan: next hint")
   map("n", "r", function()
     if state then
-      chat.retry(state.thread, M.redraw)
+      state.scroll = 0
+      chat.retry(state.thread, M.refresh)
     end
   end, "Koan: retry request")
   map("n", "<C-c>", function()
